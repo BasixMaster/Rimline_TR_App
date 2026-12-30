@@ -76,8 +76,36 @@
         <div id="device-looper" hidden><h3>Looper in the guitar</h3><p class="hint" id="device-loop-info"></p><progress id="device-loop-bar" max="1" value="0" aria-label="Loop position"></progress>
         <div class="actions"><button id="loop-g-record" type="button">Record</button><button id="loop-g-play" type="button">Play</button><button id="loop-g-overdub" type="button">Play on top</button><button id="loop-g-stop" type="button">Stop</button><button id="loop-g-undo" type="button" hidden>Undo layer</button><button id="loop-g-clear" type="button">Clear</button></div>
         <div id="device-layers" hidden></div>
-        <div id="device-copy" hidden><div class="actions"><button id="loop-g-copy" type="button">Copy settings from the app’s looper</button></div><p class="hint">Copies volume, mute, solo, start, end and timing of each layer. The recordings are not copied.</p></div></div>
+        <div id="device-copy" hidden><div class="actions"><button id="loop-g-copy" type="button">Copy settings from the app’s looper</button></div><p class="hint">Copies volume, mute, solo, start, end and timing of each layer. The recordings are not copied.</p></div>
+        <div id="device-send" hidden><h3>Send the app’s loop</h3><label for="loop-g-form">Send it</label><select id="loop-g-form"><option value="layers">as layers, still changeable</option><option value="mix">as one mix, saves memory</option></select>
+        <div class="actions"><button id="loop-g-send" type="button">Send loop to the guitar</button></div><progress id="loop-g-send-bar" max="1" value="0" aria-label="Loop sent" hidden></progress>
+        <p class="hint">Record and trim it on the Record screen, then send it. The guitar plays it at its jack, also without the phone.</p></div></div>
         <p class="notice" id="device-note" role="status" hidden></p>
+      </section>
+      <section class="card" id="update-card" aria-labelledby="update-title"><h2 id="update-title">Firmware update</h2>
+        <p id="update-now"></p>
+        <div id="update-choose"><label for="update-file">Firmware file, ending in .bin</label><input id="update-file" type="file" accept=".bin,application/octet-stream"></div>
+        <div id="update-trial" hidden><p>Play a little and check that the guitar works. If you do not keep it, the old version comes back when you next switch the guitar on.</p><div class="actions"><button id="update-keep" type="button" class="primary">Keep this version</button></div></div>
+        <div class="actions"><button id="update-send" type="button">Update the guitar</button></div><progress id="update-bar" max="1" value="0" aria-label="Firmware sent" hidden></progress>
+        <p class="notice" id="update-note" role="status" hidden></p>
+        <details id="update-guide"><summary>How to update, step by step</summary>
+          <ol>
+            <li><strong>Download the file.</strong> Sign in to GitHub in the browser, open the guitar project and its Releases, and choose the newest one. Download the file named rimline-tr-….bin. The .hex files there are not for the app.</li>
+            <li><strong>Connect the guitar</strong> at the top of this screen, by Bluetooth or USB-C. Charge the battery first if it is low.</li>
+            <li><strong>Choose the sound path Direct</strong> on this screen. If another path was active, press Apply changes in the bar that appears. Stop the looper, the tuner and any recording in the guitar. You can keep playing in Direct while the file is sent.</li>
+            <li><strong>Choose the file</strong> in this card. The app shows its version and says if it is older than yours or not made for this guitar.</li>
+            <li><strong>Press Update the guitar.</strong> Stay near it and keep this screen open until the bar is full. The guitar checks the file and restarts by itself.</li>
+            <li><strong>Connect again</strong> after about 20 seconds. The card now says “on trial”.</li>
+            <li><strong>Try it.</strong> Play in Direct and in Onboard EQ. If all is well, press Keep this version. Without this, the old version comes back when you next switch the guitar on.</li>
+          </ol>
+          <h3>If something goes wrong</h3>
+          <ul>
+            <li><strong>The connection breaks while sending:</strong> connect again and press Update the guitar. It goes on where it stopped. If the guitar was switched off, it starts from the beginning. If you closed the app, choose the same file again first.</li>
+            <li><strong>The new version does not start or does not connect:</strong> switch the guitar off and on. The old version comes back by itself.</li>
+            <li><strong>You want the old version back later:</strong> hold the button on the guitar’s panel for 3 seconds while switching on. This works only if the older version is still stored in the guitar. Otherwise send the older file as an update.</li>
+            <li><strong>The guitar refuses the file:</strong> download it again. The guitar accepts only complete files made and signed for its own circuit board.</li>
+          </ul>
+        </details>
       </section>
         </div>
         <div class="stack">
@@ -221,12 +249,12 @@
           <p>Nothing changes in the guitar until you press Apply at the end.</p>
           <div class="actions"><button id="guide-real" type="button" class="primary">Start with my guitar</button><button id="guide-demo" type="button">Practise with the demo guitar</button></div></div>
         <div data-guide-text="2"><svg class="sketch" viewBox="0 0 360 210" role="img" aria-label="The microphone stands half a metre to one metre in front of the guitar, aimed at the place where neck and body meet"><image href="./guitar.svg" x="20" y="4" width="75.5" height="202"/><path class="arrow" d="M104 114H262m-10-6 10 6-10 6M114 108l-10 6 10 6"/><text x="184" y="102" text-anchor="middle">0.5 to 1 m</text><rect class="line" x="272" y="98" width="34" height="32" rx="12"/><path class="line" d="M306 114h14v74M296 188h48"/><text x="312" y="84" text-anchor="middle">Microphone</text><text x="106" y="196">Aim at the neck joint</text></svg><ol><li>Switch off fans and music. Take the phone out of its case if it covers the microphone.</li><li>On a phone, leave the audio interface unplugged for now, or Android may use it instead of the microphone.</li><li>Choose the microphone below and press Record. Stay silent for 3 seconds, then play chords and single notes from the lowest to the highest frets until the bar is full.</li></ol><p class="hint">Are microphone and pickup both connected to a PC? Then only choose the microphone here, press Next and record both together.</p></div>
-        <div data-guide-text="3"><svg class="sketch" viewBox="0 0 360 210" role="img" aria-label="A cable runs from the guitar's jack to an audio interface and from there over USB to the phone or PC"><image href="./guitar.svg" x="16" y="4" width="75.5" height="202"/><path class="arrow" d="M90 188c42 14 36-60 84-60M246 128h34"/><rect class="line" x="174" y="106" width="72" height="42" rx="6"/><circle class="line" cx="192" cy="127" r="7"/><circle class="line" cx="216" cy="122" r="5"/><rect class="line" x="280" y="92" width="58" height="72" rx="7"/><text x="210" y="94" text-anchor="middle">Audio interface</text><text x="309" y="182" text-anchor="middle">Phone or PC</text><text x="112" y="196">Jack cable</text></svg><ol><li>Connect the guitar and set its sound path to <a href="#guitar">Direct</a>, so that no EQ is recorded.</li><li>Play your loudest chord and turn the interface up until its warning light just stays off.</li><li>Choose the pickup input below and record. Play the same things as before, just as loudly.</li></ol></div>
+        <div data-guide-text="3"><svg class="sketch" viewBox="0 0 360 210" role="img" aria-label="A cable runs from the guitar's jack to an audio interface and from there over USB to the phone or PC"><image href="./guitar.svg" x="16" y="4" width="75.5" height="202"/><path class="arrow" d="M90 188c42 14 36-60 84-60M246 128h34"/><rect class="line" x="174" y="106" width="72" height="42" rx="6"/><circle class="line" cx="192" cy="127" r="7"/><circle class="line" cx="216" cy="122" r="5"/><rect class="line" x="280" y="92" width="58" height="72" rx="7"/><text x="210" y="94" text-anchor="middle">Audio interface</text><text x="309" y="182" text-anchor="middle">Phone or PC</text><text x="112" y="196">Jack cable</text></svg><ol><li>Connect the guitar and set its sound path to <a href="#guitar">Direct</a>, so that no EQ is recorded.</li><li>Play your loudest chord and turn the interface up until its warning light just stays off.</li><li>Choose the pickup input below and record. Play the same things as before, just as loudly.</li></ol><p class="hint">Is a guitar with Rimline TR firmware 0.4 connected in the app? Then no cable is needed. Choose “The guitar itself” below and it measures its own pickup.</p></div>
         <div data-guide-text="4"><p>The dashed line should lie close to the room line. Large jumps mean that something disturbed a recording: go back and record it again. If the change looks strong, lower Strength to about 70 %. Then press Use in TS EQ.</p></div>
         <div data-guide-text="5"><p>Put on headphones. Play your pickup recording and switch between with and without. Then compare it with the room recording. It will come closer but not become the same: five bands correct the balance, not every detail.</p>
           <div class="actions"><button id="hear-pickup" type="button">Play pickup</button><button id="hear-room" type="button">Play room</button></div>
           <div class="ab" role="group" aria-label="Compare"><button id="guide-with" type="button">With TS EQ</button><button id="guide-without" type="button">Without</button></div>
-          <p class="notice" id="hear-note" role="status" hidden></p><p class="hint">Not right yet? Go back and change the strength, or adjust single bands on the TS EQ screen.</p></div>
+          <p class="hint" id="hear-guitar" hidden>The guitar measured its pickup itself, so there is no recording to play. Listen at an amplifier and switch Auto-EQ off and on below.</p><p class="notice" id="hear-note" role="status" hidden></p><p class="hint">Not right yet? Go back and change the strength, or adjust single bands on the TS EQ screen.</p></div>
         <div data-guide-text="6"><svg class="sketch" viewBox="0 0 360 210" role="img" aria-label="Knock on the top next to the bridge while the other hand mutes the strings"><image href="./guitar.svg" x="60" y="4" width="75.5" height="202"/><circle class="mark" cx="117" cy="162" r="7"/><path class="arrow" d="M196 162H130m10-6-10 6 10 6M196 66h-86m10-6-10 6 10 6"/><text x="202" y="167">Knock by the bridge</text><text x="202" y="71">Mute the strings</text></svg><p>Optional, and worth it if you play loud on stage. Press Listen, then knock. Set a notch only on a note that really howls, because it also takes some of that note away.</p></div>
         <div data-guide-text="7"><ol><li>Save the result under a name, so you can always come back to it.</li><li>Open the TS EQ screen. With the guitar connected, press Apply changes there.</li><li>Choose the sound path Onboard EQ on the Guitar screen and apply it. In Direct the EQ has no effect.</li></ol>
           <label for="guide-name">Name</label><div class="actions own"><input id="guide-name" type="text" maxlength="30" value="Auto-EQ" autocomplete="off"><button id="guide-save" type="button" class="primary">Save to My sounds</button></div><p class="notice" id="guide-saved" role="status" hidden></p>
@@ -243,16 +271,24 @@
           <p class="brief">Connect the guitar’s jack to an audio interface, set the guitar to Direct and play the same thing again.</p>
           <label for="pickup-source">Pickup input</label><select id="pickup-source"><option value="demo">Demo guitar</option><option value="">Audio input (standard)</option></select>
           <div class="actions"><button id="pickup-run" type="button" class="primary">Record 33 s</button></div>
-          <p class="hint">With both connected to a PC, one take is more accurate:</p><div class="actions"><button id="both-run" type="button">Record both at once</button></div>
+          <p class="hint">With both connected at the same time, one take is more accurate:</p><div class="actions"><button id="both-run" type="button">Record both at once</button></div>
           <progress id="pickup-progress" max="1" value="0" hidden></progress><p class="notice" id="pickup-status" role="status" hidden></p>
         </section>
       </div>
       <section class="card result" id="fit-card" data-guide="4" aria-labelledby="fit-title" hidden><h2 id="fit-title">Suggested TS EQ</h2>
         <p id="fit-summary" role="status"></p>
-        <figure class="chart"><div class="legend"><span class="key mic">Room</span><span class="key pickup">Pickup</span><span class="key after">Pickup with this EQ</span></div><svg id="fit-chart" viewBox="0 0 640 260" role="img" aria-label="Average spectrum of room and pickup"></svg><output id="fit-tip" class="tip" hidden></output></figure>
+        <figure class="chart"><div class="legend"><span class="key mic">Room</span><span class="key pickup">Pickup</span><span class="key after" id="fit-after">Pickup with this EQ</span></div><svg id="fit-chart" viewBox="0 0 640 260" role="img" aria-label="Average spectrum of room and pickup"></svg><output id="fit-tip" class="tip" hidden></output></figure>
         <div class="table-scroll"><table><thead><tr><th scope="col">Band</th><th scope="col">100 Hz</th><th scope="col">250 Hz</th><th scope="col">630 Hz</th><th scope="col">1.6 kHz</th><th scope="col">4 kHz</th></tr></thead><tbody><tr id="fit-row"></tr></tbody></table></div>
         <label class="slider" for="strength"><span>Strength</span><input id="strength" type="range" min="0" max="100" step="5" value="100"><output id="strength-value" for="strength">100 %</output></label>
         <div class="actions"><button id="fit-use" type="button" class="primary">Use in TS EQ</button></div>
+        <div id="fine-row" hidden><p id="fine-summary"></p><div class="actions"><button id="fine-send" type="button" class="primary">Send Auto-EQ to the guitar</button></div><p class="notice" id="fine-note" role="status" hidden></p></div>
+      </section>
+      <section class="card result" id="match-card" data-guide="5" aria-labelledby="match-title" hidden><h2 id="match-title">Auto-EQ in the guitar</h2>
+        <p class="hint" id="match-state"></p>
+        <label class="switch" for="match-on"><input id="match-on" type="checkbox"><span><strong>Use it</strong><small>Switch it off and on while you play to hear the difference.</small></span></label>
+        <label class="slider" for="match-amount"><span>Amount</span><input id="match-amount" type="range" min="0" max="100" step="5" value="100"><output id="match-amount-value" for="match-amount">100 %</output></label>
+        <p class="hint" id="match-path" hidden>You hear it only with the sound path Onboard EQ. Choose it on the <a href="#guitar">Guitar</a> screen.</p>
+        <div class="actions"><button id="match-delete" type="button">Delete</button></div><p class="notice" id="match-note" role="status" hidden></p>
       </section>
       <section class="card result" data-guide="6" aria-labelledby="tap-title"><h2 id="tap-title">Body tap test</h2>
         <p>Finds the notes your guitar body rings at. These are the ones that howl first on stage. Mute the strings with one hand and knock on the wood next to the bridge five times, about one knock per second. Uses the microphone chosen under Guitar in the room.</p>

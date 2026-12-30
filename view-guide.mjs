@@ -24,7 +24,7 @@ function render(focus = false) {
     $('guide-title').textContent = TITLES[step - 1]; $('guide-progress').value = step;
     $('guide-back').hidden = step === 1; $('guide-next').hidden = step === 1;
     $('guide-next').textContent = step === TITLES.length ? 'Open TS EQ' : step === 6 ? 'Next or skip' : 'Next';
-    $('hear-pickup').disabled = !measured.pickup; $('hear-room').disabled = !measured.mic;
+    $('hear-pickup').disabled = !measured.pickup?.audio; $('hear-guitar').hidden = !measured.pickup || Boolean(measured.pickup.audio); $('hear-room').disabled = !measured.mic;
     if (focus && on) { $('guide').scrollIntoView({ block: 'start' }); $('guide-title').focus({ preventScroll: true }); }
 }
 function go(next) { engine.stopPlay(); step = Math.max(1, Math.min(TITLES.length, next)); $('guide-saved').hidden = true; render(true); }
@@ -41,7 +41,7 @@ function setOn(value) { on = value; try { localStorage.setItem(KEY, on ? 'on' : 
 $('guide-on').addEventListener('click', () => setOn(true)); $('guide-off').addEventListener('click', () => setOn(false));
 $('guide-back').addEventListener('click', () => { cancel(); go(step - 1); });
 $('guide-next').addEventListener('click', () => { cancel(); if (step === TITLES.length) location.hash = '#eq'; else go(step + 1); });
-for (const [id, value] of [['guide-real', ''], ['guide-demo', 'demo']]) $(id).addEventListener('click', () => { $('mic-source').value = value; $('pickup-source').value = value; go(2); });
+for (const [id, value] of [['guide-real', ''], ['guide-demo', 'demo']]) $(id).addEventListener('click', () => { $('mic-source').value = value; $('pickup-source').value = value || ($('pickup-source').querySelector('[value=guitar]') ? 'guitar' : ''); go(2); });
 
 function hearWith(value) { compare(value); $('guide-with').setAttribute('aria-pressed', String(value)); $('guide-without').setAttribute('aria-pressed', String(!value)); }
 $('guide-with').addEventListener('click', () => hearWith(true)); $('guide-without').addEventListener('click', () => hearWith(false));

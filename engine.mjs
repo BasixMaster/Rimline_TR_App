@@ -211,8 +211,9 @@ export function loopCommand(type, extraMs = 0) {
 export const setLayer = (id, change) => nodes?.studio.port.postMessage({ type: 'layer-set', id, ...change });
 export const deleteLayer = id => nodes?.studio.port.postMessage({ type: 'layer-delete', id });
 export const cropLoop = id => nodes?.studio.port.postMessage({ type: 'loop-crop', id });
-export function loopAudio(id) {
-    return new Promise(resolve => { exportWaiting = audio => resolve({ audio, rate: ctx.sampleRate }); nodes.studio.port.postMessage({ type: 'loop-export', id }); });
+/** The mix, or one layer. raw: without its trim and timing. */
+export function loopAudio(id, raw = false) {
+    return new Promise(resolve => { exportWaiting = audio => resolve({ audio, rate: ctx.sampleRate }); nodes.studio.port.postMessage({ type: 'loop-export', id, raw }); });
 }
 
 export async function play(audio, rate, { repeat = false, speed = 1, id = null } = {}) {

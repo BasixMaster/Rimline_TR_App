@@ -1,9 +1,11 @@
-import { SERVICE, SETTINGS, METER, FEATURES, LOOPER, TUNER, INFO, LAYERS, decodeFeatures, encodeFeatures, decodeLooper, encodeLooper, decodeLayers, encodeLayer, decodeTuner, decodeInfo, decodeSettings, decodeMeter, encodeSettings, fromHex, toHex, sameSettings } from './protocol.mjs';
+import { crc32 } from './loop-send.mjs';
+import { SERVICE, SETTINGS, METER, FEATURES, LOOPER, TUNER, INFO, LAYERS, MATCH, MEASURE, LOAD, LOAD_DATA, decodeMatch, encodeMatch, encodeSections, decodeMeasure, encodeMeasure, decodeLoad, encodeLoad, encodeSound, UPDATE, UPDATE_DATA, decodeUpdate, encodeUpdate, encodeFirmware, decodeFeatures, encodeFeatures, decodeLooper, encodeLooper, decodeLayers, encodeLayer, decodeTuner, decodeInfo, decodeSettings, decodeMeter, encodeSettings, fromHex, toHex, sameSettings } from './protocol.mjs';
 
 const DEFAULT_TIMEOUT = 3500;
 
 // Error numbers of the firmware. Over Bluetooth the browser hides them.
-const REFUSED = { 3: 'The guitar is busy. Try again.', 4: 'The guitar reports a hardware problem.', 5: 'This needs the sound path Onboard EQ.', 7: 'The guitar has no room for another layer. Delete one first.' };
+const REFUSED = { 3: 'The guitar is busy. Try again.', 4: 'The guitar reports a hardware problem.', 5: 'This needs the sound path Onboard EQ.', 7: 'The guitar has no room for another layer. Delete one first.', 8: 'The loop arrived damaged. Send it again.' };
+const AHEAD=48; // blocks on the way to the guitar at most; it allows 64
 
 export function parseUsbId(input) {
     const match = /^(?:0x)?([a-f0-9]{4})$/i.exec(input.trim());
@@ -47,6 +49,11 @@ class Channel {
         this.looper=null;
         this.layers=null;     // {max,free,recording,list}, the list from oldest to newest
         this.layerFrames=new Map();
+        this.match=null;      // {present,on,stored,amount,number,level,codes}
+        this.measure=null;    // {state,seconds,loudest,over,levels}
+        this.load=null;
+        this.update=null;     // {state,error,next,total,version}
+        this.onAdded=new Set(); // more listeners like onExtra, for the same messages
         this.onExtra=null;    // (kind, value) for features, looper, layers and tuner
     }
 
@@ -63,11 +70,11 @@ class Channel {
     }
 
     extra(kind,message) {
-        if (kind==='tuner') { this.onExtra?.('tuner',message); return; }
+        if (kind==='tuner') { this.tell('tuner',message); return; }
         this[kind]=message[kind];
         this.follow(message.transaction);
         this.settle(message,kind,message[kind]);
-        this.onExtra?.(kind,message[kind]);
+        this.tell(kind,message[kind]);
     }
 
     // The frames of one report can arrive mixed with those of the next, so each one counts by itself.
@@ -81,7 +88,39 @@ class Channel {
             this.layers={max,free,recording,list:order.filter(n=>known.has(n)).map(n=>known.get(n))};
         }
         this.settle(message,'layers',this.layers);
-        this.onExtra?.('layers',this.layers);
+        this.tell('layers',this.layers);
+    }
+
+    matchMessage(message) {
+        const {control,part,sections}=message;
+        if (control) this.match={...control,codes:control.present&&this.match?.number===control.number?this.match.codes:null};
+        else {
+            this.halves={...this.halves,[part]:sections};
+            const [a,b]=[this.halves[1],this.halves[2]];
+            if (this.match?.present && a && b && a.number===this.match.number && b.number===a.number) this.match={...this.match,codes:[...a.codes,...b.codes]};
+        }
+        this.settle(message,'match',this.match);
+        this.tell('match',this.match);
+    }
+
+    measureMessage(message) {
+        const {status,part,levels}=message;
+        if (status) this.measure={...status,levels:null};
+        else { this.levels={...this.levels,[part]:levels}; if (part===3 && this.measure && this.levels[1] && this.levels[2]) { this.measure={...this.measure,levels:[1,2,3].flatMap(n=>this.levels[n])}; this.levels={}; } }
+        this.settle(message,'measure',this.measure);
+        this.tell('measure',this.measure);
+    }
+
+    tell(kind,value) { this.onExtra?.(kind,value); for (const listener of this.onAdded) listener(kind,value); }
+
+    /** One message of the added functions, in whatever way it came. */
+    take(kind,data) {
+        if (kind==='layers') this.layerMessage(decodeLayers(data));
+        else if (kind==='match') this.matchMessage(decodeMatch(data));
+        else if (kind==='measure') this.measureMessage(decodeMeasure(data));
+        else {
+            this.extra(kind,{features:decodeFeatures,looper:decodeLooper,tuner:decodeTuner,load:decodeLoad,update:decodeUpdate}[kind](data));
+        }
     }
 
     // One command at a time: Bluetooth refuses a second one while the first is running.
@@ -91,11 +130,11 @@ class Channel {
         return run;
     }
 
-    exchange(kind,encode,answers=()=>true) {
+    exchange(kind,encode,answers=()=>true,wait=this.timeout) {
         return this.inTurn(async()=>{
             const id=this.nextId();
             const payload=encode(id);
-            const pending=this.waitFor((message,from)=>from===kind&&message.transaction===id&&answers(message));
+            const pending=this.waitFor((message,from)=>from===kind&&message.transaction===id&&answers(message),wait);
             try { return (await Promise.all([this.send(payload,kind),pending]))[1]; }
             catch (error) { this.fail(error); throw error; }
         });
@@ -126,10 +165,133 @@ class Channel {
         if (others && list.some(l=>l.number===number)) throw new Error('The guitar did not delete this layer.');
     }
 
-    waitFor(match) {
+    reportMatch() { return this.exchange('match',id=>encodeMatch({command:'report'},id),m=>m.control); }
+
+    /** Both halves take effect together. on and amount stay as they are in the guitar. */
+    async sendMatch({codes,level}) {
+        const number=((this.match?.number??0)+1)&255, profile={codes,level,number};
+        this.halves={};
+        await this.exchange('match',id=>encodeSections(1,profile,id),m=>m.control);
+        await this.exchange('match',id=>encodeSections(2,profile,id),m=>m.part===2||(m.control&&m.control.number!==number));
+        if (this.match?.number!==number || String(this.match.codes)!==String(codes) || this.match.level!==level) throw new Error('The guitar did not accept the Auto-EQ. Try again.');
+        return this.match;
+    }
+
+    async setMatch(change) {
+        const wanted={on:this.match.on,amount:this.match.amount,...change};
+        await this.exchange('match',id=>encodeMatch(wanted,id),m=>m.control);
+        if (this.match.on!==wanted.on || this.match.amount!==wanted.amount) throw new Error('The guitar did not accept this change.');
+    }
+
+    async deleteMatch() {
+        await this.exchange('match',id=>encodeMatch({command:'delete'},id),m=>m.control);
+        if (this.match.present) throw new Error('The guitar did not delete the Auto-EQ.');
+    }
+
+    async startMeasure() {
+        this.levels={};
+        const now=await this.exchange('measure',id=>encodeMeasure('start',id),m=>m.status);
+        if (now.state!=='measuring') throw new Error('The guitar cannot measure now. It needs free loop memory: delete a layer or clear its loop, then try again.');
+    }
+    /** Ends a measurement. Returns the 48 band levels in dB, with how much was heard. */
+    async stopMeasure() {
+        const now=await this.exchange('measure',id=>encodeMeasure('stop',id),m=>m.part===3||(m.status&&m.status.state!=='ready'));
+        if (!now?.levels) throw new Error('The guitar heard nothing. Play louder, or check the pickup.');
+        return now;
+    }
+    cancelMeasure() { return this.exchange('measure',id=>encodeMeasure('cancel',id),m=>m.status); }
+
+    loadStep(step) { return this.exchange('load',id=>encodeLoad(step,id)); }
+
+    /**
+     * Sends a loop from prepareLoop(). The guitar keeps its old loop until all has arrived, or deletes it first when replace is set and the memory is short.
+     * onProgress gets a value from 0 to 1.
+     */
+    async sendLoop({blocks,layers,total},{replace=false,onProgress,signal}={}) {
+        const packets=layers.flatMap(l=>l.blocks).map((block,i)=>encodeSound(i,block)), crc=packets.reduce((c,p)=>crc32(p.subarray(4),c),0);
+        const stopped=()=>{ if (signal?.aborted) throw new DOMException('Cancelled.','AbortError'); };
+        const why=code=>new Error(REFUSED[code]||'The guitar did not accept the loop. Try again.');
+        if (['record','play','overdub'].includes(this.looper?.state)) await this.setLooper('stop');
+        stopped();
+        let state=await this.loadStep({command:'begin',layers:layers.length,replace,blocks,total});
+        if (state.state!=='layers') throw why(); // over Bluetooth the reason stays unknown
+        try {
+            for (const [i,layer] of layers.entries()) {
+                state=await this.loadStep({command:'layer',...layer,number:i+1});
+                if (state.layers!==i+1) throw why(state.error);
+            }
+            state=await this.pump('load',state,packets,()=>this.loadStep({command:'report'}),{onProgress,signal});
+            stopped();
+            if (state.state!=='complete') throw why(state.error);
+            state=await this.loadStep({command:'finish',crc});
+            if (state.state!=='nothing' || state.error) throw why(state.error);
+            onProgress?.(1);
+        } catch (error) {
+            if (!this.closed && state.state!=='nothing') await this.loadStep({command:'cancel'}).catch(()=>{});
+            throw error;
+        }
+    }
+
+    /** Sends numbered packets and repeats lost ones, until the guitar no longer waits for data. Returns its last state. */
+    async pump(kind,state,packets,report,{onProgress,signal}={}) {
+        const total=packets.length;
+        let sent=state.next, got=sent, wake=null, stuck=0;
+        const listener=(from,news)=>{
+            if (from!==kind) return;
+            state=news;
+            // A number that is no regular report, or the same one again, means that a packet was lost: go on from there.
+            if (news.state==='data' && news.next<sent && (news.next%16 || news.next===got)) { sent=news.next; if (news.next===got) stuck++; }
+            if (news.next>got) stuck=0;
+            got=news.next; if (news.state==='data') onProgress?.(got/total); wake?.();
+        };
+        this.onAdded.add(listener);
+        try {
+            while (state.state==='data') {
+                if (signal?.aborted) throw new DOMException('Cancelled.','AbortError');
+                if (this.closed) throw new Error('The connection to the guitar was lost.');
+                if (stuck>4) throw new Error('The guitar no longer takes the data. Move closer, check its sound path and try again.');
+                if (sent<total && sent-got<AHEAD) { const n=sent++; await this.inTurn(()=>this.sendData(packets[n],kind)); continue; }
+                const before=got;
+                await new Promise(resolve=>{ const timer=setTimeout(resolve,this.timeout/2); wake=()=>{ clearTimeout(timer); resolve(); }; signal?.addEventListener('abort',wake,{once:true}); });
+                wake=null;
+                if (got!==before || state.state!=='data' || signal?.aborted || this.closed) continue;
+                stuck++;
+                sent=(await report()).next;
+            }
+            return state;
+        } finally { this.onAdded.delete(listener); }
+    }
+
+    updateStep(step,wait) { return this.exchange('update',id=>encodeUpdate(step,id),()=>true,wait); }
+
+    /** Sends a firmware file and has it checked. After a lost connection, calling it again with the same file goes on where it stopped. */
+    async sendUpdate(file,{onProgress,signal}={}) {
+        const why=code=>new Error({3:'An update cannot begin now. Decide about the version on trial first.',4:'This firmware is for another circuit board.',5:'Choose the sound path Direct, stop the looper and close the tuner, then try again.',8:'The firmware arrived damaged. Send it again.'}[code]||'The guitar did not accept the update. Choose the sound path Direct, stop the looper and the tuner, then try again.');
+        const packets=Array.from({length:Math.ceil(file.length/128)},(_,i)=>encodeFirmware(i,file)), crc=crc32(file);
+        const step=(...what)=>this.updateStep(...what).catch(error=>{ throw error.code?why(error.code):error; });
+        // A refused begin still reports how the transfer before it ended, so that number says nothing here.
+        let state=await step({command:'begin',size:file.length,crc});
+        if (!['data','complete','checked'].includes(state.state) || state.total!==packets.length) throw why(state.state==='trial'?3:0);
+        try {
+            state=await this.pump('update',state,packets,()=>this.updateStep({command:'report'}),{onProgress,signal});
+            if (signal?.aborted) throw new DOMException('Cancelled.','AbortError');
+            if (state.state==='complete') state=await step({command:'check'},20000);
+            if (state.state!=='checked') throw why(state.error);
+            onProgress?.(1);
+        } catch (error) {
+            // Only a wish ends the transfer. After a disturbance it can go on.
+            if (error.name==='AbortError' && !this.closed) await this.updateStep({command:'cancel'}).catch(()=>{});
+            throw error;
+        }
+    }
+    /** The guitar answers and restarts half a second later. */
+    installUpdate() { return this.updateStep({command:'install'}); }
+    async keepUpdate() { if ((await this.updateStep({command:'keep'})).state==='trial') throw new Error('The guitar did not keep the new version. Try again.'); }
+
+    waitFor(match,wait=this.timeout) {
         if (this.waiting || this.closed) throw new Error('The guitar connection is busy or closed.');
         return new Promise((resolve,reject)=>{
-            const timer=setTimeout(()=>this.fail(new Error('No confirmed reply. Reconnect to read the guitar’s current state.')),this.timeout);
+            const timer=setTimeout(()=>this.fail(new Error('No confirmed reply. Reconnect to read the guitar’s current state.')),wait);
             this.waiting={match,resolve,reject,timer};
         });
     }
@@ -178,6 +340,7 @@ class BleChannel extends Channel {
         super(options);
         this.device=device;
         this.extras=[];
+        this.data={};
         this.disconnectHandler=()=>this.disconnected(new Error('Bluetooth disconnected. Your draft is still here.'));
         this.settingsHandler=event=>{
             try { this.state(decodeSettings(event.target.value)); }
@@ -210,21 +373,24 @@ class BleChannel extends Channel {
     async openExtras(service) {
         try { this.info=decodeInfo(await (await service.getCharacteristic(INFO)).readValue()); }
         catch { return; } // Older firmware: settings and meter only.
-        const decode={features:decodeFeatures,looper:decodeLooper,tuner:decodeTuner};
-        for (const [kind,id,used] of [['features',FEATURES,true],['looper',LOOPER,this.info.looper],['tuner',TUNER,this.info.tuner],['layers',LAYERS,this.info.looper&&this.info.layers]]) {
+        for (const [kind,id,used] of [['features',FEATURES,true],['looper',LOOPER,this.info.looper],['tuner',TUNER,this.info.tuner],['layers',LAYERS,this.info.looper&&this.info.layers],
+            ['match',MATCH,this.info.match],['measure',MEASURE,this.info.measure],['load',LOAD,this.info.loopLoad],['update',UPDATE,this.info.update]]) {
             if (!used) continue;
             const characteristic=await service.getCharacteristic(id);
-            const handler=event=>{ try { if (kind==='layers') this.layerMessage(decodeLayers(event.target.value)); else this.extra(kind,decode[kind](event.target.value)); } catch (error) { if (kind!=='tuner') this.fail(error); } };
+            const handler=event=>{ try { this.take(kind,event.target.value); } catch (error) { if (kind!=='tuner') this.fail(error); } };
             characteristic.addEventListener('characteristicvaluechanged',handler);
             this.extras.push({kind,characteristic,handler});
             await characteristic.startNotifications();
-            if (kind==='layers') this.layerMessage(decodeLayers(await characteristic.readValue()));
-            else if (kind!=='tuner') this[kind]=decode[kind](await characteristic.readValue())[kind];
+            if (kind!=='tuner') this.take(kind,await characteristic.readValue());
         }
+        if (this.info.loopLoad) this.data.load=await service.getCharacteristic(LOAD_DATA);
+        if (this.info.update) this.data.update=await service.getCharacteristic(UPDATE_DATA);
         // Asking needs a paired phone. Without layers there is nothing to ask for.
         if (this.summary?.order.length) this.reportLayers().catch(()=>{});
+        if (this.match?.present) this.reportMatch().catch(()=>{});
     }
 
+    sendData(packet,kind) { return this.data[kind].writeValueWithoutResponse(packet); }
     send(payload,kind='settings') {
         const target=kind==='settings'?this.settings:this.extras.find(e=>e.kind===kind).characteristic;
         return target.writeValueWithResponse(payload);
@@ -267,9 +433,12 @@ class SerialChannel extends Channel {
         } catch { if (!this.features) this.info=null; } // Older firmware: settings and meter only.
         if (this.closed) throw new Error('USB was disconnected.');
         if (this.info?.looper && this.info.layers) this.reportLayers().catch(()=>{});
+        if (this.info?.update) await this.updateStep({command:'report'}).catch(()=>{});
+        if (this.info?.match) this.reportMatch().catch(()=>{});
         return initial;
     }
 
+    sendData(packet) { return this.write(`EQ1 DATA ${toHex(packet)}\n`); }
     send(payload) { return this.write(`EQ1 SET ${toHex(payload)}\n`); }
     write(line) { return this.writer.write(this.encoder.encode(line)); }
 
@@ -291,11 +460,8 @@ class SerialChannel extends Channel {
             if (line.startsWith('EQ1 STATE ')) this.state(decodeSettings(fromHex(line.slice(10))));
             else if (line.startsWith('EQ1 METER ')) this.onMeter?.(decodeMeter(fromHex(line.slice(10))));
             else if (line.startsWith('EQ1 INFO ')) this.extra('info',{transaction:this.transaction,info:decodeInfo(fromHex(line.slice(9)))});
-            else if (line.startsWith('EQ1 FEATURES ')) this.extra('features',decodeFeatures(fromHex(line.slice(13))));
-            else if (line.startsWith('EQ1 LOOPER ')) this.extra('looper',decodeLooper(fromHex(line.slice(11))));
-            else if (/^EQ1 (LAYER|WAVE) /.test(line)) this.layerMessage(decodeLayers(fromHex(line.split(' ')[2])));
-            else if (line.startsWith('EQ1 TUNER ')) this.extra('tuner',decodeTuner(fromHex(line.slice(10))));
-            else if (line.startsWith('EQ1 ERR ')) this.fail(new Error(REFUSED[Number(line.slice(8))]||'The guitar declined this command.'));
+            else if (line.startsWith('EQ1 ERR ')) this.fail(Object.assign(new Error(REFUSED[Number(line.slice(8))]||'The guitar declined this command.'),{code:Number(line.slice(8))}));
+            else { const [,name,hex]=line.split(' '), kind=/^EQ1 /.test(line)&&{FEATURES:'features',LOOPER:'looper',LAYER:'layers',WAVE:'layers',TUNER:'tuner',MATCH:'match',MEASURE:'measure',LOAD:'load',UPDATE:'update'}[name]; if (kind) this.take(kind,fromHex(hex)); }
         } catch (error) { this.fail(error); }
     }
 

@@ -6,6 +6,7 @@ import { showTuner } from './view-tuner.mjs';
 import { showRecord } from './view-record.mjs';
 import { showAuto } from './view-autoeq.mjs';
 import { showProfile } from './view-profile.mjs';
+import './view-update.mjs';
 
 const $ = id => document.getElementById(id);
 const views = [...document.querySelectorAll('[data-view]')], tabs = [...document.querySelectorAll('[data-tab]')];

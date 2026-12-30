@@ -7,6 +7,14 @@ export const LOOPER = '1d739660-1449-4a75-a5a4-df1716b1c114';
 export const TUNER = '1d739660-1449-4a75-a5a4-df1716b1c115';
 export const INFO = '1d739660-1449-4a75-a5a4-df1716b1c117';
 export const LAYERS = '1d739660-1449-4a75-a5a4-df1716b1c118'; // since firmware 0.3
+// Since firmware 0.4: Auto-EQ in the guitar, measuring its pickup, and loops sent by the app.
+export const MATCH = '1d739660-1449-4a75-a5a4-df1716b1c11a';
+export const LOAD = '1d739660-1449-4a75-a5a4-df1716b1c11c';
+export const LOAD_DATA = '1d739660-1449-4a75-a5a4-df1716b1c11d';
+export const MEASURE = '1d739660-1449-4a75-a5a4-df1716b1c11e';
+// Since firmware 0.5: new firmware from the app.
+export const UPDATE = '1d739660-1449-4a75-a5a4-df1716b1c122';
+export const UPDATE_DATA = '1d739660-1449-4a75-a5a4-df1716b1c123';
 export const FREQUENCIES = Object.freeze([100, 250, 630, 1600, 4000]);
 export const SAMPLE_RATE = 48000;
 export const EQ_Q = 1;
@@ -197,6 +205,104 @@ export function decodeLayers(input) {
         from: view.getUint16(7, true) / 100, to: to === LOOP_END ? null : to / 100, shift, begin: view.getUint16(13, true) / 100, length: view.getUint16(15, true) / 100 } };
 }
 
+const MATCH_COMMANDS = ['report', 'change', 'delete'];
+/** Switches the match profile and sets its amount, asks for it, or deletes it. */
+export function encodeMatch({ command = 'change', on = true, amount = 100 }, transaction) {
+    const view = newFrame(0x1a, transaction), operation = requireInteger(MATCH_COMMANDS.indexOf(command), 0, 2);
+    view.setUint8(4, operation);
+    if (operation === 1) { view.setUint8(5, on ? 1 : 0); view.setUint8(6, requireInteger(amount, 0, 100)); }
+    return new Uint8Array(view.buffer);
+}
+
+/** Half of a match profile. codes: eight [frequency, Q, gain], level in dB, number: any mark that tells profiles apart. */
+export function encodeSections(part, { codes, level, number }, transaction) {
+    const view = newFrame(0x1a, transaction), first = requireInteger(part, 1, 2) * 4 - 4;
+    view.setUint8(3, part);
+    codes.slice(first, first + 4).forEach(([f, q, gain], i) => { view.setUint8(4 + 3 * i, requireInteger(f, 1, 192)); view.setUint8(5 + 3 * i, requireInteger(q, 0, 58)); view.setInt8(6 + 3 * i, requireInteger(gain, -36, 36)); });
+    view.setInt8(16, requireInteger(level * 2, -60, 20)); view.setUint8(17, requireInteger(number, 0, 255));
+    return new Uint8Array(view.buffer);
+}
+
+export function decodeMatch(input) {
+    const part = input instanceof DataView ? input.getUint8(3) : input[3], view = openFrame(input, 0x1b, part ? 18 : 9), transaction = view.getUint8(2);
+    if (part > 2) throw new Error('Invalid match profile.');
+    if (!part) {
+        const present = view.getUint8(4), flags = view.getUint8(5), amount = view.getUint8(6);
+        if (present > 1 || flags & ~3 || amount > 100) throw new Error('Invalid match profile.');
+        return { transaction, control: { present: present === 1, on: Boolean(flags & 1), stored: Boolean(flags & 2), amount, number: view.getUint8(7), level: view.getInt8(8) / 2 } };
+    }
+    const codes = [0, 1, 2, 3].map(i => [view.getUint8(4 + 3 * i), view.getUint8(5 + 3 * i), view.getInt8(6 + 3 * i)]);
+    if (codes.some(([f, q, gain]) => f > 192 || q > 58 || Math.abs(gain) > 36)) throw new Error('Invalid match profile.');
+    return { transaction, part, sections: { codes, level: view.getInt8(16) / 2, number: view.getUint8(17) } };
+}
+
+const MEASURE_COMMANDS = ['report', 'start', 'stop', 'cancel'];
+export function encodeMeasure(command, transaction) {
+    const view = newFrame(0x1e, transaction);
+    view.setUint8(3, requireInteger(MEASURE_COMMANDS.indexOf(command), 0, 3));
+    return new Uint8Array(view.buffer);
+}
+
+/** The guitar reports how far it is, or 16 of the 48 band levels in dB. */
+export function decodeMeasure(input) {
+    const part = input instanceof DataView ? input.getUint8(3) : input[3], view = openFrame(input, 0x1f, part ? 20 : 9), transaction = view.getUint8(2);
+    if (part > 3) throw new Error('Invalid measurement.');
+    if (part) return { transaction, part, levels: Array.from({ length: 16 }, (_, i) => 30 - view.getUint8(4 + i) / 2) };
+    const state = ['nothing', 'measuring', 'ready'][view.getUint8(4)], loudest = view.getUint8(7), over = view.getUint8(8);
+    if (!state || over > 1) throw new Error('Invalid measurement.');
+    return { transaction, status: { state, seconds: view.getUint16(5, true) / 10, loudest: loudest === 255 ? null : -loudest / 2, over: over === 1 } };
+}
+
+/** Steps of sending a loop: report, begin {layers, replace, blocks, total}, layer {settings as in encodeLayer, start, count}, finish {crc}, cancel. */
+export function encodeLoad({ command, ...m }, transaction) {
+    const view = newFrame(0x1c, transaction), operation = requireInteger(['report', 'begin', 'layer', 'finish', 'cancel'].indexOf(command), 0, 4);
+    view.setUint8(3, operation);
+    if (command === 'begin') {
+        view.setUint8(4, requireInteger(m.layers, 1, 8)); view.setUint8(5, m.replace ? 1 : 0);
+        view.setUint16(6, requireInteger(m.blocks, 1, LOOP_END - 1), true); view.setUint16(8, requireInteger(m.total, 1, LOOP_END), true);
+    } else if (command === 'layer') {
+        const settings = encodeLayer({ ...m, command: 'change' }, transaction);
+        view.setUint8(4, m.number); for (let i = 5; i < 13; i++) view.setUint8(i, settings[i]);
+        view.setUint16(13, requireInteger(m.start, 0, LOOP_END), true); view.setUint16(15, requireInteger(m.count, 1, LOOP_END), true);
+    } else if (command === 'finish') view.setUint32(4, m.crc, true);
+    return new Uint8Array(view.buffer);
+}
+
+export function decodeLoad(input) {
+    const view = openFrame(input, 0x1d, 12), state = ['nothing', 'layers', 'data', 'complete'][view.getUint8(3)];
+    if (!state) throw new Error('Invalid transfer state.');
+    return { transaction: view.getUint8(2), load: { state, error: view.getUint8(4), layers: view.getUint8(5), next: view.getUint16(6, true), total: view.getUint16(8, true), free: view.getUint16(10, true) } };
+}
+
+/** 10 ms of sound for the guitar's looper. */
+export function encodeSound(number, { value, index, code }) {
+    const view = new DataView(new ArrayBuffer(128));
+    view.setUint8(0, 1); view.setUint8(1, 0x41); view.setUint16(2, requireInteger(number, 0, LOOP_END), true); view.setInt16(4, value, true); view.setUint8(6, index);
+    const bytes = new Uint8Array(view.buffer); bytes.set(code, 8);
+    return bytes;
+}
+
+/** Steps of a firmware update: report, begin {size, crc}, check, install, cancel, keep. */
+export function encodeUpdate({ command, size, crc }, transaction) {
+    const view = newFrame(0x22, transaction);
+    view.setUint8(3, requireInteger(['report', 'begin', 'check', 'install', 'cancel', 'keep'].indexOf(command), 0, 5));
+    if (command === 'begin') { view.setUint32(4, size, true); view.setUint32(8, crc, true); }
+    return new Uint8Array(view.buffer);
+}
+
+export function decodeUpdate(input) {
+    const view = openFrame(input, 0x23, 13), state = ['nothing', 'data', 'complete', 'checked', 'trial'][view.getUint8(3)];
+    if (!state || view.getUint8(5)) throw new Error('Invalid update state.');
+    return { transaction: view.getUint8(2), update: { state, error: view.getUint8(4), next: view.getUint16(6, true), total: view.getUint16(8, true), version: [10, 11, 12].map(i => view.getUint8(i)).join('.') } };
+}
+
+/** 128 bytes of a firmware file. The last block is filled up with 0xFF. */
+export function encodeFirmware(number, file) {
+    const bytes = new Uint8Array(132).fill(255), view = new DataView(bytes.buffer);
+    view.setUint8(0, 1); view.setUint8(1, 0x42); view.setUint16(2, requireInteger(number, 0, LOOP_END), true); bytes.set(file.subarray(number * 128, number * 128 + 128), 4);
+    return bytes;
+}
+
 export function decodeTuner(input) {
     const view = openFrame(input, 0x21, 12);
     return view.getUint8(2) ? { midi: view.getUint8(3), cents: view.getInt16(4, true) / 10, hz: view.getUint32(6, true) / 1000, clarity: view.getUint8(10), level: view.getInt8(11) } : null;
@@ -204,7 +310,7 @@ export function decodeTuner(input) {
 
 export function decodeInfo(input) {
     const view = openFrame(input, 0x30, 10), bits = view.getUint16(6, true);
-    return { version: [2, 3, 4].map(i => view.getUint8(i)).join('.'), board: view.getUint8(5), mic: Boolean(bits & 1), tuner: Boolean(bits & 2), looper: Boolean(bits & 4), stream: Boolean(bits & 8), usbAudio: Boolean(bits & 16), airNotch: Boolean(bits & 32), layers: Boolean(bits & 64), loopSeconds: view.getUint16(8, true) / 100 };
+    return { version: [2, 3, 4].map(i => view.getUint8(i)).join('.'), board: view.getUint8(5), mic: Boolean(bits & 1), tuner: Boolean(bits & 2), looper: Boolean(bits & 4), stream: Boolean(bits & 8), usbAudio: Boolean(bits & 16), airNotch: Boolean(bits & 32), layers: Boolean(bits & 64), match: Boolean(bits & 128), measure: Boolean(bits & 256), loopLoad: Boolean(bits & 512), update: Boolean(bits & 1024), loopSeconds: view.getUint16(8, true) / 100 };
 }
 
 export function toHex(bytes) {

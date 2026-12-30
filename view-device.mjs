@@ -1,5 +1,7 @@
 // Functions that run inside the guitar: body microphone, looper and tuner. Shown only when its firmware offers them.
 import { guitar } from './app.mjs';
+import * as engine from './engine.mjs';
+import { prepareLoop } from './loop-send.mjs';
 import { SILENT, appLayers, appLoop, copyLayerList, layerList } from './view-layers.mjs';
 
 const $ = id => document.getElementById(id), tunerListeners = new Set();
@@ -43,6 +45,10 @@ function renderLayers() {
     $('device-layers').hidden = $('device-copy').hidden = $('loop-g-undo').hidden = !offered;
     $('loop-g-undo').disabled = count < 2 && channel?.looper?.state !== 'overdub'; // A layer is listed when it is finished.
     $('loop-g-copy').disabled = !guitarLayers().length;
+    $('device-send').hidden = !channel?.info?.loopLoad || !channel.looper;
+    $('glayer-all')?.toggleAttribute('inert', Boolean(transfer));
+    if (transfer) for (const name of ['copy', 'undo']) $(`loop-g-${name}`).disabled = true;
+    $('loop-g-form').disabled = Boolean(transfer);
     drawLayers();
 }
 
@@ -60,6 +66,39 @@ async function copySettings() {
     tell(`Settings copied to ${n === 1 ? '1 layer' : `${n} layers`} in the guitar.${mine.length === its.length ? '' : ` The app has ${mine.length} and the guitar ${its.length}, matched in the order you recorded them.`}${same ? '' : ` The loops are ${app.length.toFixed(1)} s and ${length.toFixed(1)} s long, so start, end and timing were left out.`}`);
 }
 $('loop-g-copy').addEventListener('click', () => void copySettings());
+
+// Sending the finished loop. The app does the conversion, the guitar only stores it.
+let transfer = null, sure = null;
+function askAgain(on) { clearTimeout(sure); sure = on ? setTimeout(() => { askAgain(false); tell(''); }, 6000) : null; $('loop-g-send').textContent = on ? 'Yes, replace it' : 'Send loop to the guitar'; }
+async function convert(oneMix, room) {
+    const mine = appLayers(), recordings = [];
+    if (oneMix) recordings.push(await engine.loopAudio());
+    else for (const l of mine) recordings.push(await engine.loopAudio(l.id, true));
+    const layers = recordings.map(({ audio }, i) => oneMix ? { audio } : { audio, mute: mine[i].mute, solo: mine[i].solo, level: mine[i].level <= SILENT ? null : mine[i].level, from: mine[i].from, to: mine[i].to, shift: mine[i].shift }), { rate } = recordings[0];
+    const loop = prepareLoop(layers, rate);
+    return loop.total > room && !oneMix ? prepareLoop(layers, rate, { cut: true }) : loop;
+}
+async function sendLoop() {
+    if (transfer) { transfer.abort(); return; }
+    const link = channel, oneMix = $('loop-g-form').value === 'mix', layers = appLayers().length;
+    if (!layers || appLoop().recording) { tell(layers ? 'Finish the recording in the app first.' : 'The app’s looper is empty. Record a loop on the Record screen first.', true); return; }
+    if (['record', 'overdub'].includes(link.looper.state)) { tell('Finish the recording in the guitar first.', true); return; }
+    if (!oneMix && layers > 8) { tell('The guitar holds 8 layers. Send the loop as one mix.', true); return; }
+    if (link.looper.length && !sure) { askAgain(true); tell('The guitar already has a loop. The new one replaces it. If the memory is short, the old one is deleted before the transfer starts.'); return; }
+    askAgain(false);
+    const mine = transfer = new AbortController(), bar = $('loop-g-send-bar'), began = performance.now();
+    $('loop-g-send').textContent = 'Cancel'; bar.hidden = false; bar.value = 0; tell('Preparing the sound…'); render(); renderLayers();
+    try {
+        await new Promise(resolve => setTimeout(resolve, 30)); // lets the screen show it
+        const room = Math.round(link.looper.capacity * 100), loop = await convert(oneMix, room);
+        if (loop.total > room) throw new Error(`The loop needs ${(loop.total / 100).toFixed(1)} s of memory and the guitar has ${(room / 100).toFixed(0)} s. ${oneMix ? 'Shorten it first.' : 'Send it as one mix, or delete or trim layers.'}`);
+        tell(`Sending ${(loop.total / 100).toFixed(1)} s of sound…`);
+        await link.sendLoop(loop, { replace: true, signal: mine.signal, onProgress: v => { bar.value = v; } });
+        tell(`The loop is in the guitar${loop.layers.length > 1 ? `, with ${loop.layers.length} layers` : ''}. It took ${Math.max(1, Math.round((performance.now() - began) / 1000))} s. ${guitar.mode === 'eq' ? 'Press Play here to hear it at the jack.' : 'Choose the sound path Onboard EQ, apply it and press Play to hear it at the jack.'}`);
+    } catch (error) { if (link === channel) tell(error.name === 'AbortError' ? 'Cancelled.' : error instanceof DOMException ? 'The guitar refused the loop. Hold the button on its panel for 5 seconds, connect within one minute and accept the pairing.' : error.message, error.name !== 'AbortError'); }
+    finally { if (transfer === mine) { transfer = null; bar.hidden = true; askAgain(false); } render(); renderLayers(); }
+}
+$('loop-g-send').addEventListener('click', () => void sendLoop());
 
 const LABEL = { clear: 'Empty', stop: 'Stopped', record: 'Recording', play: 'Playing', overdub: 'Recording on top' };
 function render() {
@@ -82,18 +121,20 @@ function render() {
         $('device-loop-bar').max = looper.state === 'record' ? looper.capacity : looper.length || 1; $('device-loop-bar').value = looper.state === 'record' ? looper.length : running ? at : 0;
         $('loop-g-record').disabled = running; $('loop-g-play').disabled = !(filled || looper.state === 'record') || looper.state === 'play';
         $('loop-g-overdub').disabled = looper.state !== 'play'; $('loop-g-stop').disabled = !running; $('loop-g-clear').disabled = !filled;
+        if (transfer) for (const name of ['record', 'play', 'overdub', 'clear']) $(`loop-g-${name}`).disabled = true;
     }
 }
 
 function extra(kind, value) {
     if (kind === 'tuner') { for (const listener of tunerListeners) listener('reading', value); return; }
     if (kind === 'looper') { since = performance.now(); clearInterval(clock); clock = ['play', 'overdub'].includes(value.state) ? setInterval(render, 100) : null; }
+    if (kind === 'match' || kind === 'measure' || kind === 'load' || kind === 'update') return;
     render(); if (kind !== 'features') renderLayers();
 }
 
 guitar.onLink(next => {
     if (channel) channel.onExtra = null;
-    channel = next; clearInterval(clock); clock = null; tell(''); wanted.clear(); sending.clear();
+    channel = next; clearInterval(clock); clock = null; tell(''); wanted.clear(); sending.clear(); transfer?.abort(); transfer = null; askAgain(false); $('loop-g-send-bar').hidden = true;
     if (channel) channel.onExtra = extra;
     render(); renderLayers();
 });

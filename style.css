@@ -500,6 +500,8 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .stack { display: grid; gap: 1rem; min-width: 0; }
 .layout { margin-top: 0; }
 .card select, .own input, .tuner-options input { min-height: 2.78rem; border: 1px solid var(--line); border-radius: .6rem; padding: .4rem .6rem; background: var(--plot); color: var(--ink); max-width: 100%; }
+#device-send label, #update-choose label { display: block; }
+#update-file { max-width: 100%; margin-block: .4rem; color: var(--ink); }
 .card button { min-height: 2.78rem; border: 1px solid var(--line); border-radius: .64rem; padding: .43rem .81rem; background: var(--card); cursor: pointer; }
 .card button.primary { background: var(--accent); color: var(--on); border-color: var(--accent); font-weight: 700; }
 .card button[aria-pressed=true] { background: var(--muted-bg); border-color: var(--accent); font-weight: 690; }

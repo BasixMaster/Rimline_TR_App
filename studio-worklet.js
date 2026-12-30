@@ -23,7 +23,7 @@ class Studio extends AudioWorkletProcessor {
         else if (m.type === 'loop-stop' && this.length) { this.finish(); this.loop = 'stopped'; this.settle(); this.position = 0; this.report(true); }
         else if (m.type === 'loop-undo' && this.kept().length > 1) { this.remove(this.kept().at(-1)); this.report(true); }
         else if (m.type === 'loop-clear') { this.clear(); this.report(true); }
-        else if (m.type === 'loop-export') this.port.postMessage({ type: 'loop-audio', audio: this.mix(m.id ? this.layers.filter(l => l.id === m.id).map(l => ({ ...l, mute: false, level: 1, solo: false })) : this.kept()), purpose: m.purpose });
+        else if (m.type === 'loop-export') this.port.postMessage({ type: 'loop-audio', audio: this.mix(m.id ? this.layers.filter(l => l.id === m.id).map(l => ({ ...l, mute: false, level: 1, solo: false, ...(m.raw ? { from: 0, to: this.length, shift: 0, wanted: null } : {}) })) : this.kept()), purpose: m.purpose });
     }
 
     // Every layer keeps its own recording untouched. Volume, trim and shift are applied while playing, so all can be taken back.

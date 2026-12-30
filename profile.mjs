@@ -30,7 +30,7 @@ export function measurePlaying(audio, rate, noise = null) {
     checkLevel(audio);
     if (audio.length < 8 * rate) throw new Error('This is too short. Play for at least 10 seconds.');
     const level = part => smoothSpectrum(averageSpectrum(part, rate)).map(tenth), half = audio.length >> 1;
-    const result = { seconds: Math.round(audio.length / rate), db: level(audio), noise: noise ? level(noise) : null, vary: null };
+    const result = { seconds: Math.round(audio.length / rate), db: level(audio), noise: noise?.some(v => v) ? level(noise) : null, vary: null };
     // How much two parts of the same playing differ. Smaller differences between two guitars mean nothing.
     try { result.vary = bandMeans(difference({ db: level(audio.subarray(0, half)), noise: result.noise }, { db: level(audio.subarray(half)), noise: result.noise }).values).map(v => v === null ? null : tenth(Math.abs(v))); } catch (error) { throw new Error('The playing is hardly louder than the room. Play louder, or go to a quieter room.', { cause: error }); }
     return result;

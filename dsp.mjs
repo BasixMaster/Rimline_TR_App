@@ -100,7 +100,7 @@ export function fft(re, im) {
     }
 }
 
-function framePower(samples, start, size, window) {
+export function framePower(samples, start, size, window) {
     const re = new Float64Array(size), im = new Float64Array(size);
     for (let i = 0; i < size && start + i < samples.length; i++) re[i] = samples[start + i] * window[i];
     fft(re, im);
@@ -109,7 +109,7 @@ function framePower(samples, start, size, window) {
     return power;
 }
 
-const hann = size => Float64Array.from({ length: size }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / size));
+export const hann = size => Float64Array.from({ length: size }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / size));
 
 /** Long-term average power spectrum. Frames more than 35 dB below the loudest are pauses and are skipped. */
 export function averageSpectrum(samples, sampleRate, size = 8192) {
@@ -179,7 +179,7 @@ export function applyEq(samples, s, sampleRate) {
     return out.map(v => v * gain);
 }
 
-function solve(matrix, right) {
+export function solve(matrix, right) {
     const n = right.length, m = matrix.map((row, i) => [...row, right[i]]);
     for (let col = 0; col < n; col++) {
         let pivot = col;
