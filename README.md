@@ -1,6 +1,6 @@
 # Rimline TR
 
-Web app for the Rimline short-scale acoustic-electric guitar: TS EQ, tuner, recorder and looper, percussion control and an Auto-EQ with a step-by-step guide. It installs on a phone or PC and works offline.
+Web app for the Rimline short-scale acoustic-electric guitar: TS EQ, tuner, recorder and looper, percussion control, an Auto-EQ with a step-by-step guide, and sound profiles that compare any guitars. It installs on a phone or PC and works offline.
 
 Open it at https://basixmaster.github.io/Rimline_TR_App/.
 

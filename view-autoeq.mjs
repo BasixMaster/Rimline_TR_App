@@ -9,12 +9,13 @@ import { startGuide, guideOn, guideStep, refreshGuide } from './view-guide.mjs';
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
 const measured = { mic: null, pickup: null };
 let running = null, fit = null, rows = null;
-const say = (name, text, error = false) => { const n = $(`${name}-status`); n.textContent = text; n.hidden = !text; n.dataset.error = String(error); };
+export const say = (name, text, error = false) => { const n = $(`${name}-status`); n.textContent = text; n.hidden = !text; n.dataset.error = String(error); };
 
-const SILENT = 3, PLAY = 30;
+export const SILENT = 3;
+const PLAY = 30;
 
 /** Records one or two inputs. With two, both must hear the same playing at the same time. */
-async function record(names, sources, seconds, demos, starter, hint) {
+export async function record(names, sources, seconds, demos, starter, hint) {
     if (running) { if (running.starter === starter) running.stop.abort(); return null; }
     const button = $(starter), label = button.textContent, mine = running = { starter, stop: new AbortController() };
     button.textContent = 'Cancel';
@@ -38,7 +39,9 @@ async function record(names, sources, seconds, demos, starter, hint) {
     finally { button.textContent = label; for (const name of names) $(`${name}-progress`).hidden = true; running = null; }
 }
 
+export const cancelMeasuring = () => running?.stop.abort();
 const DEMOS = { mic: async rate => demoRoom(rate, await engine.demoSong()), pickup: () => engine.demoSong() };
+export const DEMO_ROOM_SOUND = DEMOS.mic;
 async function measure(names, starter) {
     const sources = names.map(name => $(`${name}-source`).value);
     if (names.length === 2 && (sources[0] === sources[1] ? sources[0] !== engine.DEMO : sources.includes(engine.DEMO))) { say('pickup', 'Choose two different inputs first, one in each step.', true); return; }
@@ -126,5 +129,5 @@ async function lists() {
     await fillInputs($('pickup-source'), [['demo', 'Demo guitar'], ['', 'Audio input (standard)']]);
 }
 navigator.mediaDevices?.addEventListener?.('devicechange', () => void lists());
-startGuide(measured, () => running?.stop.abort());
-export function showAuto(on) { if (on) void lists(); else { running?.stop.abort(); if (String(engine.playing()).startsWith('hear-')) engine.stopPlay(); } }
+startGuide(measured, cancelMeasuring);
+export function showAuto(on) { if (on) void lists(); else { cancelMeasuring(); if (String(engine.playing()).startsWith('hear-')) engine.stopPlay(); } }

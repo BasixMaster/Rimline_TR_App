@@ -510,7 +510,7 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .icon-button { width: 2.75rem; height: 2.75rem; padding: .7rem; border: 0; border-radius: 50%; background: none; color: var(--head-ink); cursor: pointer; }
 .icon-button svg { display: block; fill: none; stroke: currentColor; stroke-width: 1.8; }
 .icon-button path { fill: currentColor; }
-.tabs { position: fixed; inset: auto 0 0; z-index: 3; display: grid; grid-template-columns: repeat(5,1fr); background: var(--head); padding-bottom: env(safe-area-inset-bottom,0px); border-top: 1px solid #6b4433; }
+.tabs { position: fixed; inset: auto 0 0; z-index: 3; display: grid; grid-template-columns: repeat(6,minmax(0,1fr)); background: var(--head); padding-bottom: env(safe-area-inset-bottom,0px); border-top: 1px solid #6b4433; }
 .tabs a { display: grid; justify-items: center; gap: .1rem; padding: .5rem .1rem .45rem; color: #dcc5ad; text-decoration: none; font-size: .78rem; }
 .tabs svg { width: 1.5rem; height: 1.5rem; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .tabs a[aria-current] { color: #f3cb7c; font-weight: 700; box-shadow: inset 0 3px #e6bb68; }
@@ -600,6 +600,10 @@ progress { width: 100%; accent-color: var(--accent); }
 .chart line { stroke: var(--line); } .chart text { fill: var(--muted); font: 14px system-ui,sans-serif; } .chart path { fill: none; stroke-width: 2.4; stroke-linejoin: round; }
 .chart .mic { stroke: var(--a); } .chart .pickup, .chart .after { stroke: var(--b); } .chart .after { stroke-dasharray: 7 5; } .chart .cross { stroke: var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: .3rem 1.1rem; font-size: .9rem; } .key::before { content: ''; display: inline-block; width: 1.5rem; margin-right: .4rem; vertical-align: .28em; border-top: 3px solid var(--a); } .key.pickup::before { border-color: var(--b); } .key.after::before { border-color: var(--b); border-top-style: dashed; }
+.step input[type=text] { display: block; width: 100%; min-height: 2.78rem; margin: .2rem 0 .6rem; border: 1px solid var(--line); border-radius: .6rem; padding: .4rem .6rem; background: var(--plot); color: var(--ink); }
+.pair { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1fr); gap: .6rem; margin-bottom: .6rem; } .pair select { display: block; width: 100%; margin-top: .2rem; }
+.file { position: relative; display: inline-flex; align-items: center; min-height: 2.78rem; border: 1px solid var(--line); border-radius: .64rem; padding: .43rem .81rem; cursor: pointer; overflow: hidden; } .file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; font-size: 0; } .file:focus-within { outline: 3px solid var(--curve); outline-offset: 2px; }
+#profile-compare table :is(th,td) { white-space: normal; vertical-align: top; } #profile-items .hint { margin: .3rem 0 0; } [data-key] { overflow-wrap: anywhere; } [data-key][hidden] { display: none; }
 .tip { display: block; font-size: .88rem; color: var(--muted); font-variant-numeric: tabular-nums; min-height: 1.4em; }
 .table-scroll { overflow-x: auto; } table { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; } th, td { padding: .4rem .5rem; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; } th:first-child { text-align: left; }
 .taps li { display: flex; align-items: center; justify-content: space-between; gap: .6rem; padding: .35rem 0; border-bottom: 1px solid var(--line); }
@@ -615,5 +619,6 @@ progress { width: 100%; accent-color: var(--accent); }
 
 @media(min-width:53rem) { .layout.even { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 @media(max-width:30rem) { .result th, .result td { padding-inline: .15rem; font-size: .82rem; } .paths { grid-template-columns: minmax(0,1fr); } .paths label { min-height: 2.8rem; } .dial svg { width: 72%; } .dial .note { font-size: 3.6rem; } }
+@media(max-width:22rem) { .tabs a { font-size: .7rem; white-space: nowrap; } }
 @media(max-width:25rem) { .layout.even, .stack { gap: .8rem; } }
 @media(prefers-reduced-motion:reduce) { #needle { transition: none; } }

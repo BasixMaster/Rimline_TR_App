@@ -5,11 +5,12 @@ import { showSound } from './view-sound.mjs';
 import { showTuner } from './view-tuner.mjs';
 import { showRecord } from './view-record.mjs';
 import { showAuto } from './view-autoeq.mjs';
+import { showProfile } from './view-profile.mjs';
 
 const $ = id => document.getElementById(id);
 const views = [...document.querySelectorAll('[data-view]')], tabs = [...document.querySelectorAll('[data-tab]')];
 const withSource = new Set(['eq', 'tuner', 'record']), withDraft = new Set(['guitar', 'eq']);
-const screens = { eq: showSound, tuner: showTuner, record: showRecord, auto: showAuto };
+const screens = { eq: showSound, tuner: showTuner, record: showRecord, auto: showAuto, profile: showProfile };
 let current = null;
 
 function show() {

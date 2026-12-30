@@ -5,7 +5,7 @@ const $ = id => document.getElementById(id);
 export const SILENT = -40;
 const seconds = v => `${v.toFixed(2)} s`, db = v => v <= SILENT ? 'Silent' : `${v > 0 ? '+' : ''}${v} dB`.replace('-', '−');
 const button = (text, action) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.addEventListener('click', action); return b; };
-function twice(element, text, action) {
+export function twice(element, text, action) {
     let timer = null; const label = element.textContent, back = () => { clearTimeout(timer); timer = null; element.textContent = label; };
     element.addEventListener('click', () => { if (timer) { back(); action(); } else { element.textContent = text; timer = setTimeout(back, 3500); } });
 }
