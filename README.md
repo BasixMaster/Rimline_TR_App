@@ -2,7 +2,7 @@
 
 Web app for the Rimline short-scale acoustic-electric guitar: TS EQ, tuner, recorder and looper, percussion control and an Auto-EQ with a step-by-step guide. It installs on a phone or PC and works offline.
 
-Open it at https://basixmaster.github.io/Rimline_TR_App/ once GitHub Pages is on (Settings, Pages, "Deploy from a branch", `main`, `/ (root)`).
+Open it at https://basixmaster.github.io/Rimline_TR_App/.
 
 - **Phone:** Chrome on Android. Use "Add to Home screen" to install it.
 - **PC:** Chrome or Edge, with Bluetooth or USB-C.
