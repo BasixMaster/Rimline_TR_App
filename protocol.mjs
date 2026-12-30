@@ -6,6 +6,7 @@ export const FEATURES = '1d739660-1449-4a75-a5a4-df1716b1c113';
 export const LOOPER = '1d739660-1449-4a75-a5a4-df1716b1c114';
 export const TUNER = '1d739660-1449-4a75-a5a4-df1716b1c115';
 export const INFO = '1d739660-1449-4a75-a5a4-df1716b1c117';
+export const LAYERS = '1d739660-1449-4a75-a5a4-df1716b1c118'; // since firmware 0.3
 export const FREQUENCIES = Object.freeze([100, 250, 630, 1600, 4000]);
 export const SAMPLE_RATE = 48000;
 export const EQ_Q = 1;
@@ -131,6 +132,7 @@ function openFrame(input, type, used) {
 }
 
 export const LOOPER_STATES = Object.freeze(['stop', 'record', 'play', 'overdub', 'clear']);
+const LOOPER_COMMANDS = [...LOOPER_STATES, 'undo']; // undo: since firmware 0.3
 export const featureDefaults = () => ({ mic: false, tuner: false, mute: true, stream: false, mix: null, source: 0, reference: 440 });
 
 /** mix is the body microphone's level in the EQ sound in dB, or null when it is not mixed in. */
@@ -152,7 +154,7 @@ export function decodeFeatures(input, isState = true) {
 
 export function encodeLooper({ state, level = 0 }, transaction) {
     const view = newFrame(0x14, transaction);
-    view.setUint8(3, requireInteger(LOOPER_STATES.indexOf(state), 0, 4)); view.setInt8(4, requireInteger(level * 2, -96, 0));
+    view.setUint8(3, requireInteger(LOOPER_COMMANDS.indexOf(state), 0, 5)); view.setInt8(4, requireInteger(level * 2, -96, 0));
     return new Uint8Array(view.buffer);
 }
 
@@ -162,6 +164,39 @@ export function decodeLooper(input) {
     return { transaction: view.getUint8(2), looper: { state, level, length: view.getUint16(5, true) / 100, position: view.getUint16(7, true) / 100, capacity: view.getUint16(9, true) / 100 } };
 }
 
+const LAYER_COMMANDS = ['report', 'change', 'delete'], LOOP_END = 0xffff;
+/** One layer of the loop in the guitar. level in dB or null for silent, from and to in seconds (to null: end of the loop), shift in ms. */
+export function encodeLayer({ number, command = 'change', mute = false, solo = false, level = 0, from = 0, to = null, shift = 0 }, transaction) {
+    const view = newFrame(0x16, transaction), operation = requireInteger(LAYER_COMMANDS.indexOf(command), 0, 2);
+    view.setUint8(3, requireInteger(number, operation ? 1 : 0, 8)); view.setUint8(4, operation);
+    if (command === 'change') {
+        const start = requireInteger(Math.round(from * 100), 0, LOOP_END - 1), end = to === null ? LOOP_END : requireInteger(Math.round(to * 100), start + 1, LOOP_END - 1);
+        view.setUint8(5, (mute ? 1 : 0) | (solo ? 2 : 0)); view.setInt8(6, level === null ? -128 : requireInteger(level * 2, -80, 12));
+        view.setUint16(7, start, true); view.setUint16(9, end, true); view.setInt16(11, requireInteger(shift, -500, 500), true);
+    }
+    return new Uint8Array(view.buffer);
+}
+
+/** The guitar reports a summary, the settings of one layer, or the drawing of one layer. */
+export function decodeLayers(input) {
+    const type = input instanceof DataView ? input.getUint8(1) : input[1], halves = (view, at, n) => Array.from({ length: n }, (_, i) => view.getUint8(at + (i >> 1)) >> (i & 1 ? 4 : 0) & 15);
+    if (type === 0x18) {
+        const view = openFrame(input, 0x18, 20), number = view.getUint8(3);
+        if (number < 1 || number > 8) throw new Error('Invalid loop layer.');
+        return { transaction: view.getUint8(2), wave: { number, levels: halves(view, 4, 32) } };
+    }
+    const view = openFrame(input, 0x17, 17), transaction = view.getUint8(2), number = view.getUint8(3);
+    if (!number) {
+        const mask = view.getUint8(5), order = halves(view, 9, 8).filter(Boolean);
+        if (new Set(order).size !== order.length || order.reduce((sum, n) => sum | 1 << (n - 1), 0) !== mask) throw new Error('Invalid list of loop layers.');
+        return { transaction, summary: { recording: view.getUint8(4), order, free: view.getUint16(6, true) / 100, max: view.getUint8(8) } };
+    }
+    const flags = view.getUint8(5), level = view.getInt8(6), to = view.getUint16(9, true), shift = view.getInt16(11, true);
+    if (number > 8 || flags & ~3 || (level !== -128 && (level < -80 || level > 12)) || Math.abs(shift) > 500) throw new Error('Invalid loop layer.');
+    return { transaction, layer: { number, recording: view.getUint8(4) === 1, mute: Boolean(flags & 1), solo: Boolean(flags & 2), level: level === -128 ? null : level / 2,
+        from: view.getUint16(7, true) / 100, to: to === LOOP_END ? null : to / 100, shift, begin: view.getUint16(13, true) / 100, length: view.getUint16(15, true) / 100 } };
+}
+
 export function decodeTuner(input) {
     const view = openFrame(input, 0x21, 12);
     return view.getUint8(2) ? { midi: view.getUint8(3), cents: view.getInt16(4, true) / 10, hz: view.getUint32(6, true) / 1000, clarity: view.getUint8(10), level: view.getInt8(11) } : null;
@@ -169,7 +204,7 @@ export function decodeTuner(input) {
 
 export function decodeInfo(input) {
     const view = openFrame(input, 0x30, 10), bits = view.getUint16(6, true);
-    return { version: [2, 3, 4].map(i => view.getUint8(i)).join('.'), board: view.getUint8(5), mic: Boolean(bits & 1), tuner: Boolean(bits & 2), looper: Boolean(bits & 4), stream: Boolean(bits & 8), usbAudio: Boolean(bits & 16), airNotch: Boolean(bits & 32), loopSeconds: view.getUint16(8, true) / 100 };
+    return { version: [2, 3, 4].map(i => view.getUint8(i)).join('.'), board: view.getUint8(5), mic: Boolean(bits & 1), tuner: Boolean(bits & 2), looper: Boolean(bits & 4), stream: Boolean(bits & 8), usbAudio: Boolean(bits & 16), airNotch: Boolean(bits & 32), layers: Boolean(bits & 64), loopSeconds: view.getUint16(8, true) / 100 };
 }
 
 export function toHex(bytes) {
