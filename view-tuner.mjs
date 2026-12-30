@@ -1,5 +1,6 @@
 import { detectPitch, nearestNote, noteName, TUNINGS, midiHz } from './dsp.mjs';
 import { deviceTuner } from './view-device.mjs';
+import { useMicrophone } from './view-sound.mjs';
 import * as engine from './engine.mjs';
 
 const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg', KEY = 'rimline-tr-tuner';
@@ -42,7 +43,7 @@ function dial(state, note, cents, pitch, angle = 0) {
 function listen() {
     if (onboard) { if (performance.now() - heard > 1500) { dial('idle', '–', 'Listening through the guitar. Play one string', ''); mark(null); } return; }
     const samples = engine.tunerSamples(), now = performance.now();
-    if (!samples) { recent = []; dial('idle', '–', 'Start a sound source and play one string', ''); mark(null); return; }
+    if (!samples) { recent = []; dial('idle', '–', 'Turn on the microphone, then play one string', ''); mark(null); return; }
     const found = detectPitch(samples, engine.context().sampleRate);
     if (!found) { if (now - heard > 1500) { recent = []; dial('idle', '–', 'Listening. Play one string', ''); mark(null); } return; }
     // A new string starts a new average. The median drops single wrong readings.
@@ -63,19 +64,34 @@ function mark(midi) { for (const button of $('strings').children) button.classLi
 function useGuitar(on) {
     onboard = on; heard = 0; $('tuner-guitar').checked = on;
     if (on) engine.stopInput();
+    micButton();
     void deviceTuner.set(on && visible, settings.a4);
 }
 $('tuner-guitar').addEventListener('change', () => { wanted = $('tuner-guitar').checked; useGuitar(wanted); });
 deviceTuner.listen((kind, value) => {
     if (kind === 'available') {
         const back = value && !there; there = value; $('tuner-guitar-row').hidden = !value;
-        if (!value && onboard) { onboard = false; $('tuner-guitar').checked = false; }
+        if (!value && onboard) { onboard = false; $('tuner-guitar').checked = false; micButton(); }
         if (back && wanted && visible) useGuitar(true); // The guitar ends its tuner when the connection is lost.
     }
     else if (onboard && visible && value) { heard = performance.now(); reading(value.hz); }
 });
 
-strings();
+// The microphone needs one tap, because browsers ask for permission only then.
+let failed = '';
+function micButton() {
+    const now = engine.source();
+    $('tuner-mic').hidden = onboard || Boolean(now && now.id !== engine.DEMO);
+    $('tuner-mic').textContent = failed ? 'Try the microphone again' : now ? 'Use the microphone instead of the demo' : 'Turn on the microphone';
+}
+engine.on('input', () => { failed = ''; micButton(); });
+$('tuner-mic').addEventListener('click', async () => {
+    $('tuner-mic').disabled = true; failed = '';
+    try { failed = await useMicrophone() || ''; } finally { $('tuner-mic').disabled = false; micButton(); }
+    if (failed) $('source-note').scrollIntoView({ block: 'center' }); // The reason is shown with the sound source.
+});
+
+strings(); micButton();
 export function showTuner(on) {
     visible = on; clearInterval(timer);
     if (onboard) void deviceTuner.set(on, settings.a4);

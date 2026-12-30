@@ -550,6 +550,7 @@ h3 { font-size: 1rem; margin: 1rem 0 .4rem; }
 .dial[data-state=good], .dial[data-state=good] .note, .dial[data-state=good] .cents { color: var(--good); }
 .dial[data-state=low], .dial[data-state=high] { color: var(--curve); }
 .dial[data-state=idle] #needle { opacity: .3; }
+#tuner-mic { margin-bottom: .6rem; }
 .strings { display: grid; grid-template-columns: repeat(6,1fr); gap: .4rem; margin-bottom: .7rem; }
 .strings button { min-height: 3.2rem; padding-inline: .1rem; font-weight: 690; } .strings .active { border: 2px solid var(--accent); background: var(--muted-bg); }
 .looper { text-align: center; } .looper .hint, .looper details { text-align: left; }

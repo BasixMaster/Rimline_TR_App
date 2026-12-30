@@ -90,8 +90,12 @@ export async function inputs() {
         .map((d, i) => ({ id: d.deviceId, label: d.label || `Audio input ${i + 1}` }));
 }
 
-const denied = error => new Error(error.name === 'NotAllowedError' ? 'The browser may not use the microphone. Allow it in the address bar, then try again.'
-    : ['NotFoundError', 'OverconstrainedError'].includes(error.name) ? 'This audio input is not available. Choose another one.'
+// Chrome tells in the message whether the page, the system or a closed prompt refused.
+const blocked = text => /system/i.test(text) ? 'The phone or PC blocks the microphone for this browser. Android: Settings, Apps, Chrome, Permissions, Microphone. Windows: Settings, Privacy & security, Microphone.'
+    : /dismissed/i.test(text) ? 'The microphone was not allowed. Try again and choose Allow.'
+    : 'The microphone is blocked for this page. Tap the icon left of the web address, set Microphone to Allow in the permissions, then try again. In the installed app, open the page in Chrome for this.';
+export const denied = (error, id) => new Error(error.name === 'NotAllowedError' ? blocked(error.message || '')
+    : ['NotFoundError', 'OverconstrainedError'].includes(error.name) ? (id ? 'This audio input is not available. Choose another one.' : 'No microphone was found. Connect one, or check that it is switched on in the sound settings.')
     : error.name === 'NotReadableError' ? 'Another program is using this audio input.' : error.message || 'The audio input could not be opened.');
 
 async function open(id) {
@@ -100,7 +104,7 @@ async function open(id) {
         const stream = await navigator.mediaDevices.getUserMedia({ audio: { ...RAW, ...(id ? { deviceId: { exact: id } } : {}) } });
         const track = stream.getAudioTracks()[0], set = track.getSettings?.() || {};
         return { stream, track, label: track.label || 'Microphone', delay: set.latency || 0, processed: Boolean(set.echoCancellation || set.noiseSuppression || set.autoGainControl) };
-    } catch (error) { throw denied(error); }
+    } catch (error) { throw denied(error, id); }
 }
 
 function demoNode() {

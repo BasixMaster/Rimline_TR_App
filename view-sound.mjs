@@ -24,12 +24,16 @@ function render() {
 
 let busy = false;
 async function start() {
-    if (busy) return;
+    if (busy) return '';
+    let failed = '';
     busy = true; toggle.disabled = true; tell('');
     try { await engine.startInput(select.value); await refresh(); }
-    catch (error) { tell(error.message, true); }
-    finally { busy = false; toggle.disabled = false; render(); }
+    catch (error) { failed = error.message; }
+    finally { busy = false; toggle.disabled = false; render(); if (failed) tell(failed, true); }
+    return failed;
 }
+/** For the tuner: switch from the demo to the microphone, or keep the audio input that was chosen. */
+export function useMicrophone() { if (select.value === 'demo') select.value = ''; return start(); }
 toggle.addEventListener('click', () => { if (engine.active()) { engine.stopInput(); tell(''); } else void start(); });
 select.addEventListener('change', () => { if (engine.isRecording() || ['recording', 'overdub'].includes(engine.loop.state)) { tell('Finish the recording first. The new input is used after that.'); return; } if (engine.active()) void start(); });
 $('hear').addEventListener('change', () => {
