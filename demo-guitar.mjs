@@ -1,4 +1,4 @@
-// A calculated guitar, so that every screen can be tried without an instrument. Not a model of the Rimline 610.
+// A calculated guitar, so that every screen can be tried without an instrument. What the demo plays aloud is demo-song.mp3. Not a model of the Rimline 610.
 import { midiHz, peaking, filter } from './dsp.mjs';
 
 function pluck(out, at, hz, rate, level, seconds = 2.4) {
@@ -39,8 +39,8 @@ export function demoStrings(rate, notes, a4 = 440) {
 
 /** The same playing as a microphone in the room would hear it: fuller low end, less of the piezo's hard upper range. */
 export const DEMO_ROOM = Object.freeze([3, 2, 0, -2.5, -4]);
-export function demoRoom(rate) {
-    let out = demoPicking(rate);
+export function demoRoom(rate, playing = demoPicking(rate)) {
+    let out = playing;
     [100, 250, 630, 1600, 4000].forEach((f, i) => { out = filter(out, peaking(f, DEMO_ROOM[i], 1, rate)); });
     return out.map(v => v * 0.5);
 }
@@ -70,7 +70,7 @@ export function demoStroke(rate, kind, seed) {
     return out;
 }
 
-/** What the live demo plays: the picking with a stroke on every second beat. */
+/** Calculated playing with strokes. The app uses it when demo-song.mp3 can't be loaded. */
 export const DEMO_BEATS = Object.freeze([1, 2, 1, 3, 1, 2, 1, 3]);
 export function demoPlaying(rate) {
     const out = demoPicking(rate).map(v => v * 0.6);

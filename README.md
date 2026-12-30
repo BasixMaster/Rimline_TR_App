@@ -11,3 +11,7 @@ Open it at https://basixmaster.github.io/Rimline_TR_App/.
 Recordings stay in the browser on your device. The app has no server and sends nothing out.
 
 To run it locally: `python -m http.server 8000 --bind 127.0.0.1`, then open http://localhost:8000/.
+
+## Credits
+
+The demo guitar (`demo-song.mp3`) uses string recordings from [tonejs-instruments](https://www.npmjs.com/package/tonejs-instrument-guitar-acoustic-wav), licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). They were cut, tuned and mixed for this app.

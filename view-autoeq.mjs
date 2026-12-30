@@ -1,6 +1,6 @@
 import { AIR } from './protocol.mjs';
 import { averageSpectrum, smoothSpectrum, fitEq, FIT_GRID, tapSpectrum, resonances, notchCode, noteName, hzToMidi } from './dsp.mjs';
-import { demoPicking, demoRoom, demoTaps } from './demo-guitar.mjs';
+import { demoRoom, demoTaps } from './demo-guitar.mjs';
 import { guitar } from './app.mjs';
 import * as engine from './engine.mjs';
 import { fillInputs } from './view-sound.mjs';
@@ -21,7 +21,7 @@ async function record(names, sources, seconds, demos, starter, hint) {
     for (const name of names) { $(`${name}-progress`).hidden = false; $(`${name}-progress`).value = 0; say(name, ''); }
     let failed = names[0];
     try {
-        if (sources.every(s => s === engine.DEMO)) return demos.map(demo => ({ audio: demo(48000), rate: 48000, demo: true }));
+        if (sources.every(s => s === engine.DEMO)) return await Promise.all(demos.map(async demo => ({ audio: await demo(48000), rate: 48000, demo: true })));
         engine.stopInput(); engine.stopPlay(); engine.loopCommand('loop-stop'); // Nothing else may sound while measuring.
         const results = await Promise.all(names.map(async (name, i) => {
             let top = 0;
@@ -38,7 +38,7 @@ async function record(names, sources, seconds, demos, starter, hint) {
     finally { button.textContent = label; for (const name of names) $(`${name}-progress`).hidden = true; running = null; }
 }
 
-const DEMOS = { mic: demoRoom, pickup: demoPicking };
+const DEMOS = { mic: async rate => demoRoom(rate, await engine.demoSong()), pickup: () => engine.demoSong() };
 async function measure(names, starter) {
     const sources = names.map(name => $(`${name}-source`).value);
     if (names.length === 2 && (sources[0] === sources[1] ? sources[0] !== engine.DEMO : sources.includes(engine.DEMO))) { say('pickup', 'Choose two different inputs first, one in each step.', true); return; }

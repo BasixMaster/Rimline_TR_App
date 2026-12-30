@@ -107,9 +107,28 @@ async function open(id) {
     } catch (error) { throw denied(error, id); }
 }
 
+// Recorded steel strings, arranged by tools/demo-song/render.py. The file holds a little of the loop's end before it
+// and of its start after it, so the cut is clean however many samples a browser adds while decoding.
+const SONG = { file: './demo-song.mp3', rate: 48000, lead: 0.25, seconds: 17.28 };
+let song = null, songLoading = null;
+/** The demo playing at 48 kHz, or the calculated one if the file can't be loaded. */
+export async function demoSong() {
+    songLoading ??= (async () => {
+        const response = await fetch(new URL(SONG.file, import.meta.url));
+        if (!response.ok) throw new Error('The demo sound could not be loaded.');
+        const all = (await new OfflineAudioContext(1, 1, SONG.rate).decodeAudioData(await response.arrayBuffer())).getChannelData(0), from = Math.round(SONG.lead * SONG.rate);
+        const part = all.slice(from, from + Math.round(SONG.seconds * SONG.rate));
+        if (part.length < Math.round(SONG.seconds * SONG.rate)) throw new Error('The demo sound is incomplete.');
+        song = part;
+    })().catch(() => { songLoading = null; });
+    await songLoading;
+    return song || demoPlaying(SONG.rate);
+}
+
 function demoNode() {
-    const audio = options.demoNotes ? demoStrings(ctx.sampleRate, options.demoNotes, options.a4) : demoPlaying(ctx.sampleRate);
-    const buffer = new AudioBuffer({ length: audio.length, sampleRate: ctx.sampleRate });
+    const recorded = !options.demoNotes && song, sampleRate = recorded ? SONG.rate : ctx.sampleRate;
+    const audio = options.demoNotes ? demoStrings(ctx.sampleRate, options.demoNotes, options.a4) : song || demoPlaying(ctx.sampleRate);
+    const buffer = new AudioBuffer({ length: audio.length, sampleRate });
     buffer.copyToChannel(audio, 0);
     const node = new AudioBufferSourceNode(ctx, { buffer, loop: true });
     node.start();
@@ -120,7 +139,7 @@ let request = 0;
 export async function startInput(id) {
     const mine = ++request;
     await start();
-    const opened = id === DEMO ? null : await open(id);
+    const opened = id === DEMO ? await demoSong() && null : await open(id);
     if (mine !== request) { opened?.stream.getTracks().forEach(t => t.stop()); return; }
     release();
     if (!opened) input = { id, label: 'Demo guitar', node: demoNode(), delay: 0 };
