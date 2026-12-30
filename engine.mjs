@@ -8,7 +8,7 @@ const RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl:
 const events = new EventTarget();
 const emit = (type, detail) => events.dispatchEvent(new CustomEvent(type, { detail }));
 let ctx, nodes, starting, input = null, take = null, chunks = null, recorded = null, exportWaiting = null, eq = null;
-export const loop = { state: 'empty', length: 0, layers: 0, position: 0 };
+export const loop = { state: 'empty', length: 0, layers: 0, position: 0, list: [], waves: new Map() };
 const options = { eqOn: true, hear: null, volume: 0.8, demoNotes: null, a4: 440 };
 
 export const on = (type, handler) => events.addEventListener(type, event => handler(event.detail));
@@ -48,7 +48,8 @@ async function build() {
 function message(m) {
     if (m.type === 'audio') chunks?.push(m.audio);
     else if (m.type === 'recorded') { const parts = chunks || []; chunks = null; recorded?.(join(parts)); recorded = null; }
-    else if (m.type === 'loop') { Object.assign(loop, { state: m.state, length: m.length, layers: m.layers, position: m.position }); emit('loop', loop); }
+    else if (m.type === 'loop') { Object.assign(loop, { state: m.state, length: m.length, layers: m.layers, position: m.position }); if (m.state === 'empty' || m.state === 'recording') { loop.list = []; loop.waves.clear(); } else if (m.list) loop.list = m.list; emit('loop', loop); if (m.list || !loop.list.length) emit('layers', loop); }
+    else if (m.type === 'layer-wave') { loop.waves.set(m.id, m.bins); emit('layers', loop); }
     else if (m.type === 'loop-audio') { exportWaiting?.(m.audio); exportWaiting = null; }
 }
 
@@ -206,8 +207,12 @@ export function loopCommand(type, extraMs = 0) {
         nodes.studio.port.postMessage({ type, buffer, shift: Math.round(Math.max(0, (input.id === DEMO ? 0 : roundTrip()) + extraMs / 1000) * ctx.sampleRate) }, [buffer.buffer]);
     } else nodes.studio.port.postMessage({ type });
 }
-export function loopAudio() {
-    return new Promise(resolve => { exportWaiting = audio => resolve({ audio, rate: ctx.sampleRate }); nodes.studio.port.postMessage({ type: 'loop-export' }); });
+/** Changes one layer: level, mute, solo, from, to and shift, the last three in samples. */
+export const setLayer = (id, change) => nodes?.studio.port.postMessage({ type: 'layer-set', id, ...change });
+export const deleteLayer = id => nodes?.studio.port.postMessage({ type: 'layer-delete', id });
+export const cropLoop = id => nodes?.studio.port.postMessage({ type: 'loop-crop', id });
+export function loopAudio(id) {
+    return new Promise(resolve => { exportWaiting = audio => resolve({ audio, rate: ctx.sampleRate }); nodes.studio.port.postMessage({ type: 'loop-export', id }); });
 }
 
 export async function play(audio, rate, { repeat = false, speed = 1, id = null } = {}) {

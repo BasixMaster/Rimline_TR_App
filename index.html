@@ -167,6 +167,19 @@
         <h2 id="loop-title">Looper</h2>
         <button id="loop-pad" class="pad" type="button" data-state="empty"><svg viewBox="0 0 200 200" aria-hidden="true"><circle cx="100" cy="100" r="90"/><circle id="loop-ring" cx="100" cy="100" r="90" pathLength="100"/></svg><strong id="loop-label">Record</strong><small id="loop-info">Empty</small></button>
         <div class="actions centre"><button id="loop-stop" type="button">Stop</button><button id="loop-undo" type="button">Undo layer</button><button id="loop-clear" type="button">Clear</button><button id="loop-save" type="button">Save as recording</button></div>
+        <div id="layers" hidden>
+          <h3>Layers</h3>
+          <p class="hint">Tap a layer to change only that one.</p>
+          <ul id="layer-list">
+            <li id="layer-edit" hidden><fieldset id="layer-fields"><legend class="sr">Change the chosen layer</legend>
+              <div class="layer-row"><label for="layer-level">Volume</label><button id="layer-level-less" type="button" aria-label="Quieter">−</button><input id="layer-level" type="range" min="-40" max="6" step="0.5" value="0"><button id="layer-level-more" type="button" aria-label="Louder">+</button><output id="layer-level-value" for="layer-level">0 dB</output></div>
+              <div class="layer-row"><label for="layer-from">Start</label><button id="layer-from-less" type="button" aria-label="Start earlier">−</button><input id="layer-from" type="range" min="0" max="1" step="0.01" value="0"><button id="layer-from-more" type="button" aria-label="Start later">+</button><output id="layer-from-value" for="layer-from">0.00 s</output></div>
+              <div class="layer-row"><label for="layer-to">End</label><button id="layer-to-less" type="button" aria-label="End earlier">−</button><input id="layer-to" type="range" min="0" max="1" step="0.01" value="1"><button id="layer-to-more" type="button" aria-label="End later">+</button><output id="layer-to-value" for="layer-to">1.00 s</output></div>
+              <div class="layer-row"><label for="layer-shift">Timing</label><button id="layer-shift-less" type="button" aria-label="Move earlier">−</button><input id="layer-shift" type="range" min="-500" max="500" step="5" value="0"><button id="layer-shift-more" type="button" aria-label="Move later">+</button><output id="layer-shift-value" for="layer-shift">As played</output></div>
+              <div class="actions"><button id="layer-reset" type="button">Reset</button><button id="layer-save" type="button">Save as recording</button><button id="layer-crop" type="button">Shorten loop to this part</button><button id="layer-delete" type="button">Delete layer</button></div>
+            </fieldset><p class="hint" id="layer-busy" hidden>This layer is being recorded. Tap “Keep layer” first.</p></li>
+          </ul>
+        </div>
         <p class="hint">Tap to record, tap again to loop it, tap again to play on top. On a PC the space bar does the same. With a microphone, use headphones, or the loop is recorded again.</p>
         <details><summary>Layers sound late or early?</summary><label class="slider" for="latency"><span>Move new layers</span><input id="latency" type="range" min="-100" max="250" step="5" value="0"><output id="latency-value" for="latency">0 ms</output></label><p class="hint">Raise it if new layers sound late. Wireless headphones add 100 ms or more and are not suitable.</p></details>
       </section>

@@ -2,6 +2,7 @@ import { applyEq, encodeWav, peaks } from './dsp.mjs';
 import { guitar } from './app.mjs';
 import * as engine from './engine.mjs';
 import { percussionTakes, leavePercussion } from './view-percussion.mjs';
+import { startLayers, showLayers } from './view-layers.mjs';
 import { listTakes, saveTake, deleteTake } from './takes.mjs';
 
 const $ = id => document.getElementById(id), loop = engine.loop;
@@ -41,6 +42,7 @@ for (const name of ['stop', 'undo', 'clear']) $(`loop-${name}`).addEventListener
 $('loop-save').addEventListener('click', async () => { const { audio, rate } = await engine.loopAudio(); await keep(audio, rate, 'Loop'); });
 $('latency').addEventListener('input', () => { $('latency-value').textContent = `${$('latency').value} ms`; });
 engine.on('loop', drawLoop); drawLoop();
+startLayers((audio, rate, kind) => keep(audio, rate, kind));
 
 // Recorder
 let stopping = false;
@@ -133,4 +135,4 @@ function tick() {
     }
     requestAnimationFrame(tick);
 }
-export function showRecord(on) { visible = on; if (!on) leavePercussion(); if (on) { engine.setDemo(null); void load(); tick(); } }
+export function showRecord(on) { visible = on; if (!on) leavePercussion(); if (on) { engine.setDemo(null); void load(); showLayers(); tick(); } }
