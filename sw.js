@@ -1,5 +1,5 @@
 // Offline support: network first, so a new version shows at once, and the stored copy when there is no network.
-const CACHE = 'rimline-tr-v4';
+const CACHE = 'rimline-tr-v5';
 const FILES = ['index.html', 'style.css', 'theme.js', 'shell.mjs', 'app.mjs', 'protocol.mjs', 'transport.mjs', 'engine.mjs', 'dsp.mjs', 'demo-guitar.mjs', 'studio-worklet.js', 'takes.mjs', 'view-guide.mjs', 'view-device.mjs', 'strokes.mjs', 'view-percussion.mjs',
     'view-sound.mjs', 'view-tuner.mjs', 'view-record.mjs', 'view-autoeq.mjs', 'manifest.webmanifest', 'icon.svg', 'guitar.svg', 'guitar-wide.svg', 'icon-180.png', 'icon-192.png', 'icon-512.png'];
 const base = new URL('./', self.location.href);
