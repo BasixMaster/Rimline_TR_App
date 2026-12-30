@@ -32,7 +32,7 @@ function change() {
 }
 $('tuning').addEventListener('change', change); $('a4').addEventListener('change', change);
 
-let onboard = false, visible = false, recent = [], heard = 0, shown = '', timer;
+let onboard = false, wanted = false, there = false, visible = false, recent = [], heard = 0, shown = '', timer;
 function dial(state, note, cents, pitch, angle = 0) {
     $('dial').dataset.state = state; $('note').textContent = note; $('pitch').textContent = pitch || '\u00a0';
     if (shown !== cents) { shown = cents; $('cents').textContent = cents; }
@@ -65,9 +65,13 @@ function useGuitar(on) {
     if (on) engine.stopInput();
     void deviceTuner.set(on && visible, settings.a4);
 }
-$('tuner-guitar').addEventListener('change', () => useGuitar($('tuner-guitar').checked));
+$('tuner-guitar').addEventListener('change', () => { wanted = $('tuner-guitar').checked; useGuitar(wanted); });
 deviceTuner.listen((kind, value) => {
-    if (kind === 'available') { $('tuner-guitar-row').hidden = !value; if (!value && onboard) { onboard = false; $('tuner-guitar').checked = false; } }
+    if (kind === 'available') {
+        const back = value && !there; there = value; $('tuner-guitar-row').hidden = !value;
+        if (!value && onboard) { onboard = false; $('tuner-guitar').checked = false; }
+        if (back && wanted && visible) useGuitar(true); // The guitar ends its tuner when the connection is lost.
+    }
     else if (onboard && visible && value) { heard = performance.now(); reading(value.hz); }
 });
 
@@ -75,5 +79,6 @@ strings();
 export function showTuner(on) {
     visible = on; clearInterval(timer);
     if (onboard) void deviceTuner.set(on, settings.a4);
+    else if (on && wanted && there) useGuitar(true); // Reconnected on the Guitar screen meanwhile.
     if (on) { engine.setDemo(notes() || TUNINGS.standard.notes, settings.a4); timer = setInterval(listen, 80); listen(); }
 }

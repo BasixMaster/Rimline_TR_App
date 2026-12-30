@@ -1,5 +1,5 @@
 // Pure signal functions used by the tuner, recorder and auto-equalizer. No browser API in this file.
-import { FREQUENCIES, EQ_Q, NOTCH, notchHz } from './protocol.mjs';
+import { FREQUENCIES, EQ_Q, NOTCH, AIR, notchHz } from './protocol.mjs';
 
 export const db = power => 10 * Math.log10(Math.max(power, 1e-20));
 const NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
@@ -174,6 +174,7 @@ export function applyEq(samples, s, sampleRate) {
     let out = s.lowCut ? filter(samples, lowCut(s.lowCut, sampleRate)) : Float32Array.from(samples);
     FREQUENCIES.forEach((f, i) => { if (s.bands[i]) out = filter(out, peaking(f, s.bands[i], EQ_Q, sampleRate)); });
     if (s.notch && s.notchDepth) out = filter(out, peaking(notchHz(s.notch), s.notchDepth, NOTCH.q, sampleRate));
+    if (s.airNotch && s.airDepth) out = filter(out, peaking(s.airNotch, s.airDepth, AIR.q, sampleRate));
     const gain = 10 ** (s.trim / 20) * (s.invert ? -1 : 1);
     return out.map(v => v * gain);
 }

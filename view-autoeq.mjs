@@ -1,3 +1,4 @@
+import { AIR } from './protocol.mjs';
 import { averageSpectrum, smoothSpectrum, fitEq, FIT_GRID, tapSpectrum, resonances, notchCode, noteName, hzToMidi } from './dsp.mjs';
 import { demoPicking, demoRoom, demoTaps } from './demo-guitar.mjs';
 import { guitar } from './app.mjs';
@@ -113,8 +114,9 @@ $('tap-run').addEventListener('click', async () => {
         const li = document.createElement('li'), text = document.createElement('span'), use = document.createElement('button');
         const lower = Math.round((level - found[0].level) * 10) / 10;
         text.textContent = `${Math.round(hz)} Hz, near ${noteName(Math.round(hzToMidi(hz)))}${lower ? ` · ${Math.abs(lower)} dB weaker` : ''}`;
-        use.type = 'button'; use.textContent = 'Set notch here';
-        use.addEventListener('click', () => { if (guitar.edit({ notch: notchCode(hz), notchDepth: -6 })) { if (guideOn()) say('tap', `Notch set at ${Math.round(hz)} Hz, 6 dB deep. You can change it on the TS EQ screen.`); else location.hash = '#eq'; } });
+        const near = Math.round(hz), air = () => guitar.airNotch && near >= AIR.min && near <= AIR.max; // Low resonances have their own, wider notch.
+        use.type = 'button'; use.textContent = air() ? 'Set air notch here' : 'Set notch here';
+        use.addEventListener('click', () => { const low = air(); if (guitar.edit(low ? { airNotch: near, airDepth: AIR.startDepth } : { notch: notchCode(hz), notchDepth: -6 })) { if (guideOn()) say('tap', `${low ? 'Air notch' : 'Notch'} set at ${near} Hz, ${low ? -AIR.startDepth : 6} dB deep. You can change it on the TS EQ screen.`); else location.hash = '#eq'; } });
         li.append(text, use); return li;
     }));
 });

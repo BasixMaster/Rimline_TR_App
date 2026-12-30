@@ -13,11 +13,13 @@ export const FRAME_BYTES = 20;
 export const MODE_BYTES = Object.freeze({direct:0,eq:1,monitor:2});
 export const MODE_LABELS = Object.freeze({direct:'Direct',eq:'Onboard EQ',monitor:'Monitor'});
 const MODES = Object.keys(MODE_BYTES);
-// Settings bytes 10-14. All zero means every one of these functions is off, as in frames written before they existed.
+// Settings bytes 10-16. All zero means every one of these functions is off, as in frames written before they existed.
 export const LOW_CUT = Object.freeze({min:20,max:200,step:5});
 export const NOTCH = Object.freeze({base:40,steps:48,maxCode:192,q:16,minDepth:-24});
+// A second, wider cut for the air resonance of the body. Frequency in Hz, 0 is off.
+export const AIR = Object.freeze({min:70,max:120,q:8,minDepth:-18,startDepth:-9});
 export const BODY = Object.freeze({min:-12,max:6});
-const EXTRA = Object.freeze({lowCut:0,notch:0,notchDepth:0,invert:false,body:0});
+const EXTRA = Object.freeze({lowCut:0,notch:0,notchDepth:0,invert:false,body:0,airNotch:0,airDepth:0});
 export const notchHz = code => code ? NOTCH.base * 2 ** ((code - 1) / NOTCH.steps) : 0;
 export const PRESETS = Object.freeze({
     flat: [0, 0, 0, 0, 0],
@@ -42,10 +44,12 @@ export function validate(settings) {
     const trim = requireInteger(settings.trim * 2, -24, 0) / 2;
     if (typeof settings.trim !== 'number' || settings.bands.some(gain => typeof gain !== 'number')) throw new Error('Invalid EQ settings.');
     const extra = Object.fromEntries(Object.entries(EXTRA).map(([name,off]) => [name, settings[name] ?? off]));
-    if (typeof extra.invert !== 'boolean' || [extra.lowCut,extra.notch,extra.notchDepth,extra.body].some(value => typeof value !== 'number')) throw new Error('Invalid EQ settings.');
+    if (typeof extra.invert !== 'boolean' || [extra.lowCut,extra.notch,extra.notchDepth,extra.body,extra.airNotch,extra.airDepth].some(value => typeof value !== 'number')) throw new Error('Invalid EQ settings.');
     if (extra.lowCut) requireInteger(extra.lowCut / LOW_CUT.step, LOW_CUT.min / LOW_CUT.step, LOW_CUT.max / LOW_CUT.step);
     requireInteger(extra.notch, 0, NOTCH.maxCode);
     extra.notchDepth = extra.notch ? requireInteger(extra.notchDepth * 2, NOTCH.minDepth * 2, 0) / 2 : 0;
+    if (extra.airNotch) requireInteger(extra.airNotch, AIR.min, AIR.max);
+    extra.airDepth = extra.airNotch ? requireInteger(extra.airDepth * 2, AIR.minDepth * 2, 0) / 2 : 0;
     extra.body = requireInteger(extra.body * 2, BODY.min * 2, BODY.max * 2) / 2;
     return { mode: settings.mode, trim, bands: settings.bands.map(gain => requireInteger(gain * 2, -24, 24) / 2), ...extra };
 }
@@ -70,6 +74,9 @@ export function encodeSettings(settings, transaction, isState = false) {
     view.setInt8(12, s.notchDepth * 2);
     view.setUint8(13, s.invert ? 1 : 0);
     view.setInt8(14, s.body * 2);
+    // Only for a guitar whose info reports the air notch. Firmware 0.1 refuses these two bytes.
+    view.setUint8(15, s.airNotch);
+    view.setInt8(16, s.airDepth * 2);
     return new Uint8Array(buffer);
 }
 
@@ -78,7 +85,7 @@ function frame(input, types) {
     if (view.byteLength !== FRAME_BYTES || view.getUint8(0) !== 1 || !types.includes(view.getUint8(1))) {
         throw new Error('The device does not speak the EQ1 protocol.');
     }
-    for (let i = view.getUint8(1) === 0x20 ? 12 : 15; i < FRAME_BYTES; i++) {
+    for (let i = view.getUint8(1) === 0x20 ? 12 : 17; i < FRAME_BYTES; i++) {
         if (view.getUint8(i)) throw new Error('Invalid reserved protocol byte.');
     }
     return view;
@@ -90,11 +97,11 @@ export function decodeSettings(input, isState = true) {
     const path = MODES.find(name=>MODE_BYTES[name]===mode);
     if (!path) throw new Error('Unknown audio path reported.');
     if (view.getUint8(13) & ~1) throw new Error('Unknown option reported.');
-    if (!view.getUint8(11) && view.getInt8(12)) throw new Error('Invalid EQ settings.');
+    if ((!view.getUint8(11) && view.getInt8(12)) || (!view.getUint8(15) && view.getInt8(16))) throw new Error('Invalid EQ settings.');
     const settings = validate({ mode: path, trim: view.getInt8(4) / 2,
         bands: FREQUENCIES.map((_,i) => view.getInt8(i+5) / 2),
         lowCut: view.getUint8(10) * LOW_CUT.step, notch: view.getUint8(11), notchDepth: view.getInt8(12) / 2,
-        invert: view.getUint8(13) === 1, body: view.getInt8(14) / 2 });
+        invert: view.getUint8(13) === 1, body: view.getInt8(14) / 2, airNotch: view.getUint8(15), airDepth: view.getInt8(16) / 2 });
     return { transaction: view.getUint8(2), settings };
 }
 
@@ -162,7 +169,7 @@ export function decodeTuner(input) {
 
 export function decodeInfo(input) {
     const view = openFrame(input, 0x30, 10), bits = view.getUint16(6, true);
-    return { version: [2, 3, 4].map(i => view.getUint8(i)).join('.'), board: view.getUint8(5), mic: Boolean(bits & 1), tuner: Boolean(bits & 2), looper: Boolean(bits & 4), stream: Boolean(bits & 8), usbAudio: Boolean(bits & 16), loopSeconds: view.getUint16(8, true) / 100 };
+    return { version: [2, 3, 4].map(i => view.getUint8(i)).join('.'), board: view.getUint8(5), mic: Boolean(bits & 1), tuner: Boolean(bits & 2), looper: Boolean(bits & 4), stream: Boolean(bits & 8), usbAudio: Boolean(bits & 16), airNotch: Boolean(bits & 32), loopSeconds: view.getUint16(8, true) / 100 };
 }
 
 export function toHex(bytes) {
@@ -189,6 +196,7 @@ export function responseDb(frequency, settings) {
     }
     let db = FREQUENCIES.reduce((sum, center, i) => sum + peaking(center, settings.bands[i], EQ_Q), settings.trim);
     if (settings.notch) db += peaking(notchHz(settings.notch), settings.notchDepth, NOTCH.q);
+    if (settings.airNotch) db += peaking(settings.airNotch, settings.airDepth, AIR.q);
     if (settings.lowCut) { // second-order Butterworth high-pass
         const w0 = 2 * Math.PI * settings.lowCut / SAMPLE_RATE, c = Math.cos(w0), alpha = Math.sin(w0) / Math.SQRT2;
         db += 20*Math.log10(dot([(1+c)/2,-(1+c),(1+c)/2]) / dot([1+alpha,-2*c,1-alpha]));

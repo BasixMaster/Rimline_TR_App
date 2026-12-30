@@ -96,7 +96,7 @@
           <dt>Sound</dt><dd>Tuner, recorder and Auto-EQ listen through a microphone, or through an audio interface on the guitar’s jack. With the first firmware the guitar also appears as a USB-C audio input.</dd>
         </dl>
         <p class="hint" id="browser-help">Bluetooth needs HTTPS and a guitar with Rimline TR firmware.</p>
-        <p class="hint">First Bluetooth connection: hold the button on the guitar’s panel for 5 seconds, then connect within one minute.</p>
+        <p class="hint">First Bluetooth connection: hold the button on the guitar’s panel for 5 seconds, then connect within one minute. Holding it for 15 seconds makes the guitar forget all phones and then accept a new one.</p>
       </section>
         </div>
       </div>
@@ -120,11 +120,15 @@
           </figure>
           <div class="bands" id="bands"></div>
           <label class="slider trim" for="trim"><span>EQ output trim</span><input id="trim" type="range" min="-12" max="0" step="0.5" value="0"><output id="trim-value" for="trim">0 dB</output></label>
-          <fieldset class="shape"><legend>Low cut, notch and body sound</legend>
+          <fieldset class="shape"><legend>Low cut, notches and body sound</legend>
             <label class="slider" for="low-cut"><span>Low cut</span><input id="low-cut" type="range" min="15" max="200" step="5" value="15"><output id="low-cut-value" for="low-cut">Off</output></label>
             <label class="slider" for="notch"><span>Notch</span><input id="notch" type="range" min="0" max="192" step="1" value="0" aria-describedby="notch-hint"><output id="notch-value" for="notch">Off</output></label>
             <label class="slider" for="notch-depth"><span>Notch depth</span><input id="notch-depth" type="range" min="-24" max="0" step="0.5" value="0"><output id="notch-depth-value" for="notch-depth">0 dB</output></label>
             <p class="hint" id="notch-hint">If the guitar howls on stage, move the notch until it stops.</p>
+            <label class="slider" for="air-notch"><span>Air notch</span><input id="air-notch" type="range" min="69" max="120" step="1" value="69" aria-describedby="air-hint air-note"><output id="air-notch-value" for="air-notch">Off</output></label>
+            <label class="slider" for="air-depth"><span>Air notch depth</span><input id="air-depth" type="range" min="-18" max="0" step="0.5" value="0"><output id="air-depth-value" for="air-depth">0 dB</output></label>
+            <p class="hint" id="air-hint">For low howling from the air in the body, 70 to 120 Hz. Takes some bass from notes near this frequency. Use only as much as stops the howling.</p>
+            <p class="hint" id="air-note" hidden>The connected guitar does not have the air notch yet. Its firmware must be updated first.</p>
             <label class="slider" for="body"><span>Body sound</span><input id="body" type="range" min="-12" max="6" step="0.5" value="0" aria-describedby="body-hint"><output id="body-value" for="body">0 dB</output></label>
             <p class="hint" id="body-hint">Left: fewer knocks and handling noises. Right: more, for percussive playing. Works only in the guitar, and only with pickup strips under the saddle. No effect with glued discs, not in the graph and not in the app’s sound.</p>
             <label class="switch" for="invert"><input id="invert" type="checkbox"><span><strong>Flip phase</strong><small>Can stop howling or a thin sound next to a loudspeaker</small></span></label>

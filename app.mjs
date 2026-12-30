@@ -1,11 +1,11 @@
-import { defaults, validate, sameSettings, PRESETS, FREQUENCIES, MODE_LABELS, notchHz, responseDb } from './protocol.mjs';
+import { defaults, validate, sameSettings, PRESETS, FREQUENCIES, MODE_LABELS, AIR, notchHz, responseDb } from './protocol.mjs';
 import { connectBluetooth, connectUSB, parseUsbId } from './transport.mjs';
 
 const key = 'rimline-eq1-demo';
 const byId = id => document.getElementById(id);
 const elements = Object.fromEntries(['mode-indicator','device-name','battery','connect-ble','connect-usb','usb-vid','usb-pid',
     'disconnect','demo','link-status','path-settings','eq-settings','curve-grid','curve-path','curve-caption','bands','trim',
-    'trim-value','low-cut','low-cut-value','notch','notch-value','notch-depth','notch-depth-value','body','body-value','invert','apply','revert','audio-status','peak','peak-value','meter-status','spectral','clip','browser-help'].map(id=>[id,byId(id)]));
+    'trim-value','low-cut','low-cut-value','notch','notch-value','notch-depth','notch-depth-value','air-notch','air-notch-value','air-depth','air-depth-value','air-note','body','body-value','invert','apply','revert','audio-status','peak','peak-value','meter-status','spectral','clip','browser-help'].map(id=>[id,byId(id)]));
 const modes = Array.from(elements['path-settings'].querySelectorAll('input'));
 const presetButtons = Array.from(elements['eq-settings'].querySelectorAll('[data-preset]'));
 const support = { ble:window.isSecureContext && typeof navigator.bluetooth?.requestDevice==='function',
@@ -76,13 +76,17 @@ function renderCurve() {
         return `${i?'L':'M'}${gx(f).toFixed(2)} ${gy(Math.min(24,Math.max(-24,responseDb(f,state.draft)))).toFixed(2)}`;
     });
     elements['curve-path'].setAttribute('d',points.join(' '));
-    elements['curve-caption'].textContent=state.draft.mode==='eq'?'Predicted EQ, trim, low cut and notch. The graph shows the draft settings.':`EQ preview. ${MODE_LABELS[state.draft.mode]} uses the analog output.`;
+    elements['curve-caption'].textContent=state.draft.mode==='eq'?'Predicted EQ, trim, low cut and notches. The graph shows the draft settings.':`EQ preview. ${MODE_LABELS[state.draft.mode]} uses the analog output.`;
 }
 
 function notice(text,error=false) {
     elements['link-status'].textContent=text;
     elements['link-status'].dataset.error=String(error);
 }
+
+// Older firmware has no air notch. Without a guitar everything can be tried.
+const airAvailable=()=>!state.link||Boolean(state.link.channel.info?.airNotch);
+const fitGuitar=settings=>validate(airAvailable()?settings:{...settings,airNotch:0,airDepth:0});
 
 function dirty() { return !sameSettings(state.draft,state.confirmed); }
 
@@ -100,6 +104,9 @@ function renderControls() {
     show('low-cut',state.draft.lowCut||15,state.draft.lowCut?`${state.draft.lowCut} Hz`:'Off');
     show('notch',state.draft.notch,state.draft.notch?`${Math.round(notchHz(state.draft.notch))} Hz`:'Off');
     show('notch-depth',state.draft.notchDepth,formatGain(state.draft.notchDepth));
+    show('air-notch',state.draft.airNotch||AIR.min-1,state.draft.airNotch?`${state.draft.airNotch} Hz`:'Off');
+    show('air-depth',state.draft.airDepth,formatGain(state.draft.airDepth));
+    elements['air-notch'].disabled=!airAvailable();elements['air-depth'].disabled=!state.draft.airNotch;elements['air-note'].hidden=airAvailable();
     show('body',state.draft.body,formatGain(state.draft.body));
     elements['notch-depth'].disabled=!state.draft.notch;elements.invert.checked=state.draft.invert;
     for(const button of presetButtons)button.setAttribute('aria-pressed',String(PRESETS[button.dataset.preset].every((v,i)=>state.draft.bands[i]===v)));
@@ -130,7 +137,8 @@ function renderControls() {
 export const guitar = {
     get draft() { return state.draft; },
     get busy() { return state.phase!=='idle'; },
-    edit(change) { if(state.phase!=='idle')return false;state.draft=validate({...state.draft,...change});render();return true; },
+    edit(change) { if(state.phase!=='idle')return false;state.draft=fitGuitar({...state.draft,...change});render();return true; },
+    get airNotch() { return airAvailable(); },
     get mode() { return state.confirmed.mode; },
     onDraft(listener) { listeners.add(listener);listener(state.draft); },
     onLink(listener) { linkListeners.add(listener);listener(announced); }
@@ -208,7 +216,7 @@ async function connect(kind) {
         if(open.channel.closed)throw new Error('The guitar disconnected during setup.');
         state.link={...open,kind};state.context='device';state.deviceName=open.name;
         state.confirmed=validate(open.settings);
-        state.draft=validate(state.deviceDraft||open.settings);
+        state.draft=fitGuitar(state.deviceDraft||open.settings);
         state.telemetry=provisional;state.telemetryAt=Date.now();
         notice(dirty()?'Connected. Review the retained draft before applying.':`Connected over ${kind}.`);
     } catch(error) {
@@ -251,6 +259,13 @@ elements.notch.addEventListener('input',()=>{
     state.draft.notch=value;renderControls();
 });
 elements['notch-depth'].addEventListener('input',()=>{state.draft.notchDepth=Number(elements['notch-depth'].value);renderControls();});
+elements['air-notch'].addEventListener('input',()=>{
+    const value=Number(elements['air-notch'].value),on=value>=AIR.min;
+    if(on&&!state.draft.airNotch)state.draft.airDepth=AIR.startDepth;
+    if(!on)state.draft.airDepth=0;
+    state.draft.airNotch=on?value:0;renderControls();
+});
+elements['air-depth'].addEventListener('input',()=>{state.draft.airDepth=Number(elements['air-depth'].value);renderControls();});
 elements.body.addEventListener('input',()=>{state.draft.body=Number(elements.body.value);renderControls();});
 elements.invert.addEventListener('change',()=>{state.draft.invert=elements.invert.checked;renderControls();});
 elements.revert.addEventListener('click',()=>{state.draft=validate(state.confirmed);if(state.context==='device')state.deviceDraft=null;notice('Draft reverted.');render();});

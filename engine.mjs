@@ -1,5 +1,5 @@
 // Sound in and out of the browser. One dry input feeds the tuner, recorder and looper; TS EQ only shapes what is heard.
-import { FREQUENCIES, EQ_Q, NOTCH, notchHz } from './protocol.mjs';
+import { FREQUENCIES, EQ_Q, NOTCH, AIR, notchHz } from './protocol.mjs';
 import { demoPlaying, demoStrings } from './demo-guitar.mjs';
 
 export const DEMO = 'demo';
@@ -35,12 +35,13 @@ async function build() {
     const cut = new BiquadFilterNode(c, { type: 'highpass', frequency: 0, Q: 20 * Math.log10(Math.SQRT1_2) });
     const bands = FREQUENCIES.map(frequency => new BiquadFilterNode(c, { type: 'peaking', frequency, Q: EQ_Q, gain: 0 }));
     const notch = new BiquadFilterNode(c, { type: 'peaking', frequency: 200, Q: NOTCH.q, gain: 0 });
+    const air = new BiquadFilterNode(c, { type: 'peaking', frequency: 95, Q: AIR.q, gain: 0 });
     dry.connect(tuner); dry.connect(meter); dry.connect(studio); dry.connect(live).connect(eqIn); studio.connect(eqIn);
-    [eqIn, cut, ...bands, notch, trim, after].reduce((a, b) => a.connect(b));
+    [eqIn, cut, ...bands, notch, air, trim, after].reduce((a, b) => a.connect(b));
     after.connect(out).connect(c.destination);
     studio.port.onmessage = event => message(event.data);
     studio.onprocessorerror = () => emit('error', new Error('The sound engine stopped. Reload the page.'));
-    ctx = c; nodes = { dry, live, eqIn, trim, out, tuner, meter, after, studio, cut, bands, notch };
+    ctx = c; nodes = { dry, live, eqIn, trim, out, tuner, meter, after, studio, cut, bands, notch, air };
     shape();
 }
 
@@ -65,6 +66,8 @@ function shape() {
     nodes.bands.forEach((node, i) => set(node.gain, used ? eq.bands[i] : 0));
     if (eq.notch) set(nodes.notch.frequency, notchHz(eq.notch));
     set(nodes.notch.gain, used && eq.notch ? eq.notchDepth : 0);
+    if (eq.airNotch) set(nodes.air.frequency, eq.airNotch);
+    set(nodes.air.gain, used && eq.airNotch ? eq.airDepth : 0);
     set(nodes.trim.gain, used ? 10 ** (eq.trim / 20) * (eq.invert ? -1 : 1) : 1);
 }
 
