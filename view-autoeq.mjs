@@ -1,0 +1,128 @@
+import { averageSpectrum, smoothSpectrum, fitEq, FIT_GRID, tapSpectrum, resonances, notchCode, noteName, hzToMidi } from './dsp.mjs';
+import { demoPicking, demoRoom, demoTaps } from './demo-guitar.mjs';
+import { guitar } from './app.mjs';
+import * as engine from './engine.mjs';
+import { fillInputs } from './view-sound.mjs';
+import { startGuide, guideOn, guideStep, refreshGuide } from './view-guide.mjs';
+
+const $ = id => document.getElementById(id), NS = 'http://www.w3.org/2000/svg';
+const measured = { mic: null, pickup: null };
+let running = null, fit = null, rows = null;
+const say = (name, text, error = false) => { const n = $(`${name}-status`); n.textContent = text; n.hidden = !text; n.dataset.error = String(error); };
+
+const SILENT = 3, PLAY = 30;
+
+/** Records one or two inputs. With two, both must hear the same playing at the same time. */
+async function record(names, sources, seconds, demos, starter, hint) {
+    if (running) { if (running.starter === starter) running.stop.abort(); return null; }
+    const button = $(starter), label = button.textContent, mine = running = { starter, stop: new AbortController() };
+    button.textContent = 'Cancel';
+    for (const name of names) { $(`${name}-progress`).hidden = false; $(`${name}-progress`).value = 0; say(name, ''); }
+    let failed = names[0];
+    try {
+        if (sources.every(s => s === engine.DEMO)) return demos.map(demo => ({ audio: demo(48000), rate: 48000, demo: true }));
+        engine.stopInput(); engine.stopPlay(); engine.loopCommand('loop-stop'); // Nothing else may sound while measuring.
+        const results = await Promise.all(names.map(async (name, i) => {
+            let top = 0;
+            try {
+                const result = await engine.capture(sources[i], seconds, (part, level) => { $(`${name}-progress`).value = part; top = Math.max(top, level); if (hint) say(name, hint(part * seconds)); }, mine.stop.signal);
+                if (top > 0.985) throw new Error('The recording was too loud and distorted. Lower the input level and record again.');
+                if (top < 0.003) throw new Error('Almost nothing was heard. Check the input and record again.');
+                return result;
+            } catch (error) { if (!mine.stop.signal.aborted) { failed = name; mine.stop.abort(); } throw error; }
+        }));
+        void lists();
+        return results;
+    } catch (error) { for (const name of names) say(name, ''); say(failed, error.name === 'AbortError' ? 'Cancelled.' : error.message, error.name !== 'AbortError'); return null; }
+    finally { button.textContent = label; for (const name of names) $(`${name}-progress`).hidden = true; running = null; }
+}
+
+const DEMOS = { mic: demoRoom, pickup: demoPicking };
+async function measure(names, starter) {
+    const sources = names.map(name => $(`${name}-source`).value);
+    if (names.length === 2 && (sources[0] === sources[1] ? sources[0] !== engine.DEMO : sources.includes(engine.DEMO))) { say('pickup', 'Choose two different inputs first, one in each step.', true); return; }
+    const results = await record(names, sources, SILENT + PLAY, names.map(n => DEMOS[n]), starter, t => t < SILENT ? 'Stay silent. The app listens to the room.' : 'Now play, all over the neck.');
+    results?.forEach((result, i) => {
+        const name = names[i], start = result.demo ? 0 : Math.round((SILENT + 0.3) * result.rate);
+        try {
+            const level = part => smoothSpectrum(averageSpectrum(part, result.rate));
+            measured[name] = { audio: result.audio.slice(start, start + 12 * result.rate), rate: result.rate, db: level(result.audio.subarray(start)), noise: start ? level(result.audio.subarray(0, Math.round((SILENT - 0.3) * result.rate))) : null, source: sources[i], demo: Boolean(result.demo) };
+            say(name, result.demo ? 'Done, with the demo guitar.' : result.processed ? 'Done, but this device filters the microphone for phone calls. The result will be less accurate.' : 'Done.');
+        } catch (error) { measured[name] = null; say(name, error.message, true); }
+    });
+    if (results) { update(); refreshGuide(); }
+}
+$('mic-run').addEventListener('click', () => void measure(['mic'], 'mic-run'));
+$('pickup-run').addEventListener('click', () => void measure(['pickup'], 'pickup-run'));
+$('both-run').addEventListener('click', () => void measure(['mic', 'pickup'], 'both-run'));
+
+function update() {
+    const { mic, pickup } = measured;
+    if (!mic || !pickup) return;
+    $('fit-card').hidden = false;
+    fit = null; $('fit-use').disabled = true;
+    let problem = '';
+    if (mic.demo !== pickup.demo) problem = 'One recording is from the demo guitar and one is real. Record both the same way.';
+    else if (!mic.demo && mic.source === pickup.source) problem = 'Both recordings came from the same input. Choose the pickup input in step 2.';
+    else try { fit = fitEq(mic.db, pickup.db, { strength: Number($('strength').value) / 100, noiseDb: mic.noise }); } catch (error) { problem = error.message; }
+    $('fit-summary').textContent = problem || `${mic.demo ? 'Demo result. ' : ''}The two sounds differ by ${fit.before.toFixed(1)} dB on average. With this EQ it is ${fit.after.toFixed(1)} dB. Trust your ears: compare with and without on the TS EQ screen.`;
+    $('fit-row').replaceChildren(...(fit ? ['Gain', ...fit.bands.map(b => `${b > 0 ? '+' : ''}${b} dB`)] : ['Gain', '–', '–', '–', '–', '–']).map((text, i) => { const cell = document.createElement(i ? 'td' : 'th'); if (!i) cell.scope = 'row'; cell.textContent = text; return cell; }));
+    chart(); $('fit-use').disabled = !fit;
+}
+$('strength').addEventListener('input', () => { $('strength-value').textContent = `${$('strength').value} %`; update(); });
+$('fit-use').addEventListener('click', () => {
+    if (fit && guitar.edit({ bands: fit.bands, trim: fit.trim })) { if (guideOn()) guideStep(5); else location.hash = '#eq'; }
+    else $('fit-summary').textContent = 'The guitar is busy. Try again in a moment.';
+});
+
+const x = f => 46 + 580 * Math.log(f / 70) / Math.log(100), y = v => 14 + 206 * (12 - Math.max(-48, Math.min(12, v))) / 60;
+function shape(type, attributes, text) {
+    const el = document.createElementNS(NS, type);
+    for (const [k, v] of Object.entries(attributes)) el.setAttribute(k, v);
+    if (text !== undefined) el.textContent = text;
+    $('fit-chart').append(el); return el;
+}
+function chart() {
+    $('fit-chart').replaceChildren(); rows = null; $('fit-tip').hidden = true;
+    for (const v of [12, 0, -12, -24, -36, -48]) { shape('line', { x1: 46, x2: 626, y1: y(v), y2: y(v) }); shape('text', { x: 40, y: y(v) + 5, 'text-anchor': 'end' }, v > 0 ? `+${v}` : String(v).replace('-', '−')); }
+    for (const f of [100, 250, 630, 1600, 4000]) shape('text', { x: x(f), y: 246, 'text-anchor': 'middle' }, f < 1000 ? `${f} Hz` : `${f / 1000} kHz`);
+    if (!fit) return;
+    // Both curves are drawn around their common level, because the inputs have different sensitivity.
+    const mic = measured.mic.db, pickup = measured.pickup.db, level = Math.max(...mic) - 6;
+    rows = { mic: mic.map(v => v - level), pickup: pickup.map(v => v + fit.offset - level), after: pickup.map((v, i) => v + fit.offset + fit.gain[i] - level) };
+    for (const name of ['pickup', 'after', 'mic']) shape('path', { class: name, d: rows[name].map((v, i) => `${i ? 'L' : 'M'}${x(FIT_GRID[i]).toFixed(1)} ${y(v).toFixed(1)}`).join('') });
+    rows.cross = shape('line', { class: 'cross', y1: 14, y2: 220, x1: -9, x2: -9 });
+}
+$('fit-chart').addEventListener('pointermove', event => {
+    if (!rows) return;
+    const box = $('fit-chart').getBoundingClientRect(), at = (event.clientX - box.left) / box.width * 640;
+    const i = FIT_GRID.reduce((best, f, k) => Math.abs(x(f) - at) < Math.abs(x(FIT_GRID[best]) - at) ? k : best, 0), px = x(FIT_GRID[i]);
+    rows.cross.setAttribute('x1', px); rows.cross.setAttribute('x2', px);
+    const say = v => `${v.toFixed(1).replace('-', '−')} dB`;
+    $('fit-tip').hidden = false; $('fit-tip').textContent = `${Math.round(FIT_GRID[i])} Hz: room ${say(rows.mic[i])}, pickup ${say(rows.pickup[i])}, with EQ ${say(rows.after[i])}`;
+});
+
+$('tap-run').addEventListener('click', async () => {
+    const [result] = await record(['tap'], [$('mic-source').value], 8, [demoTaps], 'tap-run') || [];
+    if (!result) return;
+    const taps = tapSpectrum(result.audio, result.rate), found = taps.taps ? resonances(taps) : [];
+    $('tap-list').replaceChildren();
+    if (taps.taps < 3 || !found.length) { say('tap', `${taps.taps} clear knocks heard, at least 3 are needed. Knock a little harder in a quiet room.`, true); return; }
+    say('tap', `${result.demo ? 'Demo result. ' : ''}${taps.taps} knocks used. Strongest first:`);
+    $('tap-list').append(...found.map(({ hz, level }) => {
+        const li = document.createElement('li'), text = document.createElement('span'), use = document.createElement('button');
+        const lower = Math.round((level - found[0].level) * 10) / 10;
+        text.textContent = `${Math.round(hz)} Hz, near ${noteName(Math.round(hzToMidi(hz)))}${lower ? ` · ${Math.abs(lower)} dB weaker` : ''}`;
+        use.type = 'button'; use.textContent = 'Set notch here';
+        use.addEventListener('click', () => { if (guitar.edit({ notch: notchCode(hz), notchDepth: -6 })) { if (guideOn()) say('tap', `Notch set at ${Math.round(hz)} Hz, 6 dB deep. You can change it on the TS EQ screen.`); else location.hash = '#eq'; } });
+        li.append(text, use); return li;
+    }));
+});
+
+async function lists() {
+    await fillInputs($('mic-source'), [['demo', 'Demo guitar'], ['', 'Microphone (standard)']]);
+    await fillInputs($('pickup-source'), [['demo', 'Demo guitar'], ['', 'Audio input (standard)']]);
+}
+navigator.mediaDevices?.addEventListener?.('devicechange', () => void lists());
+startGuide(measured, () => running?.stop.abort());
+export function showAuto(on) { if (on) void lists(); else { running?.stop.abort(); if (String(engine.playing()).startsWith('hear-')) engine.stopPlay(); } }
