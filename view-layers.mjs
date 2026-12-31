@@ -99,7 +99,7 @@ const loop = engine.loop, rate = () => engine.context()?.sampleRate || 48000;
 /** The layers of the app's looper, oldest first. */
 export const appLayers = () => loop.list.map(l => ({ id: l.id, mute: l.mute, solo: l.solo, level: l.level ? Math.max(SILENT, Math.round(40 * Math.log10(l.level)) / 2) : SILENT, from: l.from / rate(), to: l.to / rate(),
     shift: Math.round(l.shift / rate() * 1000), busy: loop.state === 'overdub' && l === loop.list.at(-1) }));
-export const appLoop = () => ({ length: loop.length / rate(), recording: loop.state === 'recording' || loop.state === 'overdub' });
+export const appLoop = () => ({ length: loop.length / rate(), recording: loop.state === 'counting' || loop.state === 'recording' || loop.state === 'overdub' });
 let keep = null;
 const render = layerList('layer', {
     list: appLayers, length: () => loop.length / rate(), wave: id => ({ values: loop.waves.get(id) || [], step: 1024 / rate() }), fixed: () => loop.state === 'overdub',

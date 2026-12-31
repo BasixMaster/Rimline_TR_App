@@ -3,6 +3,7 @@ import { guitar } from './app.mjs';
 import * as engine from './engine.mjs';
 import { percussionTakes, leavePercussion } from './view-percussion.mjs';
 import { startLayers, showLayers } from './view-layers.mjs';
+import './view-metronome.mjs';
 import { listTakes, saveTake, deleteTake } from './takes.mjs';
 
 const $ = id => document.getElementById(id), loop = engine.loop;
@@ -15,9 +16,9 @@ async function keepAwake(on) {
 }
 
 // Looper
-const LABEL = { empty: 'Record', recording: 'Close loop', playing: 'Play on top', overdub: 'Keep layer', stopped: 'Play' };
+const LABEL = { empty: 'Record', counting: '…', recording: 'Close loop', playing: 'Play on top', overdub: 'Keep layer', stopped: 'Play' };
 function pad() {
-    const type = { empty: 'loop-record', recording: 'loop-close', playing: 'loop-overdub', overdub: 'loop-play', stopped: 'loop-play' }[loop.state];
+    const type = { empty: 'loop-record', counting: 'loop-clear', recording: 'loop-close', playing: 'loop-overdub', overdub: 'loop-play', stopped: 'loop-play' }[loop.state];
     try {
         if (loop.state === 'empty' || loop.state === 'playing') engine.setDemo(null);
         engine.loopCommand(type, Number($('latency').value)); tell('');
@@ -25,10 +26,11 @@ function pad() {
 }
 function drawLoop() {
     const rate = engine.context()?.sampleRate || 48000, length = loop.length / rate;
-    $('loop-pad').dataset.state = loop.state; $('loop-label').textContent = LABEL[loop.state];
-    $('loop-info').textContent = loop.state === 'empty' ? 'Empty' : loop.state === 'recording' ? `${length.toFixed(1)} s` : `${length.toFixed(1)} s · ${loop.layers} ${loop.layers === 1 ? 'layer' : 'layers'}`;
+    $('loop-pad').dataset.state = loop.state; if (loop.state !== 'counting' || $('loop-pad').dataset.was !== 'counting') $('loop-label').textContent = loop.closing ? 'Ends on the bar' : LABEL[loop.state];
+    $('loop-pad').dataset.was = loop.state;
+    $('loop-info').textContent = loop.state === 'empty' ? 'Empty' : loop.state === 'counting' ? 'Tap to cancel' : loop.state === 'recording' ? `${length.toFixed(1)} s` : `${length.toFixed(1)} s · ${loop.layers} ${loop.layers === 1 ? 'layer' : 'layers'}${loop.grid?.bars ? ` · ${loop.grid.bars} ${loop.grid.bars === 1 ? 'bar' : 'bars'}` : ''}`;
     $('loop-ring').style.strokeDashoffset = String(100 - (loop.length && loop.state !== 'recording' ? 100 * loop.position / loop.length : 0));
-    const filled = !['empty', 'recording'].includes(loop.state);
+    const filled = !['empty', 'counting', 'recording'].includes(loop.state);
     $('loop-stop').disabled = !filled || loop.state === 'stopped'; $('loop-undo').disabled = loop.layers < 2; $('loop-clear').disabled = loop.state === 'empty'; $('loop-save').disabled = !filled || loop.state === 'overdub';
 }
 // Pointer down, not click: a loop must start when the finger lands.
@@ -42,6 +44,8 @@ for (const name of ['stop', 'undo', 'clear']) $(`loop-${name}`).addEventListener
 $('loop-save').addEventListener('click', async () => { const { audio, rate } = await engine.loopAudio(); await keep(audio, rate, 'Loop'); });
 $('latency').addEventListener('input', () => { $('latency-value').textContent = `${$('latency').value} ms`; });
 engine.on('loop', drawLoop); drawLoop();
+engine.on('beat', ({ beat, counting }) => { if (counting && loop.state === 'counting') $('loop-label').textContent = String(beat + 1); if (counting && engine.isRecording()) $('record-time').textContent = String(beat + 1); });
+engine.on('cleaned', id => tell(`The click is removed from layer ${id}.`));
 startLayers((audio, rate, kind) => keep(audio, rate, kind));
 
 // Recorder
@@ -50,12 +54,13 @@ $('record').addEventListener('click', async () => {
     if (stopping) return;
     if (engine.isRecording()) {
         stopping = true;
-        const { audio, rate } = await engine.stopRecording();
-        stopping = false; recordState();
+        tell(engine.removesClick() ? 'Removing the click…' : '');
+        const { audio, rate, clean } = await engine.stopRecording();
+        stopping = false; recordState(); tell(clean ? 'The click is removed from the recording.' : '');
         if (audio.length) await keep(audio, rate, 'Recording');
         return;
     }
-    try { engine.startRecording(); wave = []; tell(''); recordState(); } catch (error) { tell(error.message, true); }
+    try { engine.startRecording({ count: true, extraMs: Number($('latency').value) }); wave = []; tell(''); recordState(); } catch (error) { tell(error.message, true); }
 });
 function recordState() {
     const on = engine.isRecording();
@@ -130,7 +135,7 @@ let frame = 0;
 function tick() {
     if (!visible) return;
     if (engine.isRecording()) {
-        $('record-time').textContent = clock(engine.recordedSeconds());
+        if (engine.recordedSeconds() >= 0) $('record-time').textContent = clock(engine.recordedSeconds());
         if (++frame % 4 === 0) { wave = [...wave, engine.inputPeak() || 0].slice(-160); paint($('record-wave'), [...new Array(160 - wave.length).fill(0), ...wave]); }
     }
     requestAnimationFrame(tick);

@@ -7,9 +7,10 @@ export const DEMO = 'demo';
 const RAW = { echoCancellation: false, noiseSuppression: false, autoGainControl: false };
 const events = new EventTarget();
 const emit = (type, detail) => events.dispatchEvent(new CustomEvent(type, { detail }));
-let ctx, nodes, starting, input = null, take = null, chunks = null, recorded = null, exportWaiting = null, eq = null;
-export const loop = { state: 'empty', length: 0, layers: 0, position: 0, list: [], waves: new Map() };
+let ctx, nodes, starting, clicks = null, raw = null, skipped = 0, input = null, take = null, chunks = null, recorded = null, exportWaiting = null, eq = null;
+export const loop = { state: 'empty', length: 0, layers: 0, position: 0, list: [], waves: new Map(), closing: false, grid: null };
 const options = { eqOn: true, hear: null, volume: 0.8, demoNotes: null, a4: 440 };
+const metronome = { on: false, bpm: 90, beats: 4, count: true, volume: 0.6, clean: true };
 
 export const on = (type, handler) => events.addEventListener(type, event => handler(event.detail));
 export const context = () => ctx;
@@ -29,29 +30,71 @@ async function build() {
     await c.audioWorklet.addModule(new URL('./studio-worklet.js', import.meta.url));
     const gain = (value, mono) => { const n = new GainNode(c, { gain: value }); if (mono) { n.channelCount = 1; n.channelCountMode = 'explicit'; } return n; };
     const dry = gain(1, true), live = gain(0), eqIn = gain(1), trim = gain(1), out = gain(options.volume);
-    const tuner = new AnalyserNode(c, { fftSize: 8192 }), meter = new AnalyserNode(c, { fftSize: 2048 }), after = new AnalyserNode(c, { fftSize: 8192, smoothingTimeConstant: 0.75 });
-    const studio = new AudioWorkletNode(c, 'rimline-studio', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1], channelCount: 1, channelCountMode: 'explicit' });
+    const click = gain(0), tuner = new AnalyserNode(c, { fftSize: 8192 }), meter = new AnalyserNode(c, { fftSize: 2048 }), after = new AnalyserNode(c, { fftSize: 8192, smoothingTimeConstant: 0.75 });
+    const studio = new AudioWorkletNode(c, 'rimline-studio', { numberOfInputs: 1, numberOfOutputs: 2, outputChannelCount: [1, 1], channelCount: 1, channelCountMode: 'explicit' });
     // Web Audio gives the Q of a high-pass in dB: −3.01 dB is Butterworth.
     const cut = new BiquadFilterNode(c, { type: 'highpass', frequency: 0, Q: 20 * Math.log10(Math.SQRT1_2) });
     const bands = FREQUENCIES.map(frequency => new BiquadFilterNode(c, { type: 'peaking', frequency, Q: EQ_Q, gain: 0 }));
     const notch = new BiquadFilterNode(c, { type: 'peaking', frequency: 200, Q: NOTCH.q, gain: 0 });
     const air = new BiquadFilterNode(c, { type: 'peaking', frequency: 95, Q: AIR.q, gain: 0 });
-    dry.connect(tuner); dry.connect(meter); dry.connect(studio); dry.connect(live).connect(eqIn); studio.connect(eqIn);
+    dry.connect(tuner); dry.connect(meter); dry.connect(studio); dry.connect(live).connect(eqIn); studio.connect(eqIn); studio.connect(click, 1); click.connect(out);
     [eqIn, cut, ...bands, notch, air, trim, after].reduce((a, b) => a.connect(b));
     after.connect(out).connect(c.destination);
     studio.port.onmessage = event => message(event.data);
     studio.onprocessorerror = () => emit('error', new Error('The sound engine stopped. Reload the page.'));
-    ctx = c; nodes = { dry, live, eqIn, trim, out, tuner, meter, after, studio, cut, bands, notch, air };
-    shape();
+    ctx = c; nodes = { click, dry, live, eqIn, trim, out, tuner, meter, after, studio, cut, bands, notch, air };
+    shape(); tellMetronome();
 }
 
 function message(m) {
     if (m.type === 'audio') chunks?.push(m.audio);
-    else if (m.type === 'recorded') { const parts = chunks || []; chunks = null; recorded?.(join(parts)); recorded = null; }
-    else if (m.type === 'loop') { Object.assign(loop, { state: m.state, length: m.length, layers: m.layers, position: m.position }); if (m.state === 'empty' || m.state === 'recording') { loop.list = []; loop.waves.clear(); } else if (m.list) loop.list = m.list; emit('loop', loop); if (m.list || !loop.list.length) emit('layers', loop); }
+    else if (m.type === 'record-skip') skipped = m.samples;
+    else if (m.type === 'recorded') { const audio = join(chunks || []), done = recorded, skip = skipped; chunks = null; recorded = null; skipped = 0; void withoutClick(audio, m.clicks, m.began, skip).then(r => done?.(r.audio.slice(skip), r.found)); }
+    else if (m.type === 'beat') { const late = 1000 * (ctx.outputLatency || ctx.baseLatency || 0); setTimeout(() => emit('beat', m), late); }
+    else if (m.type === 'raw-start') raw = [];
+    else if (m.type === 'raw') raw?.push(m.audio);
+    else if (m.type === 'raw-end') { const parts = raw || []; raw = null; void cleanLayer(join(parts), m); }
+    else if (m.type === 'loop') { Object.assign(loop, { state: m.state, length: m.length, layers: m.layers, position: m.position, closing: m.closing, grid: m.grid }); if (m.state === 'empty' || m.state === 'counting' || m.state === 'recording') { loop.list = []; loop.waves.clear(); } else if (m.list) loop.list = m.list; emit('loop', loop); if (m.list || !loop.list.length) emit('layers', loop); }
     else if (m.type === 'layer-wave') { loop.waves.set(m.id, m.bins); emit('layers', loop); }
     else if (m.type === 'loop-audio') { exportWaiting?.(m.audio); exportWaiting = null; }
 }
+
+// Taking the click out of what a microphone heard. What was learned about its sound serves the next layer too, as long as devices and volumes stay the same.
+const hearsClick = () => metronome.on && metronome.clean && Boolean(input) && input.id !== DEMO;
+let worker = null, queue = Promise.resolve();
+function withoutClick(audio, played, began, quiet) {
+    const same = { audio, found: false }, key = `${input?.id} ${options.volume} ${metronome.volume}`;
+    if (!input || input.id === DEMO || !metronome.clean || !played?.length || !audio.length) return Promise.resolve(same);
+    const run = queue.then(() => new Promise(resolve => {
+        worker ??= new Worker(new URL('./click.mjs', import.meta.url), { type: 'module' });
+        const known = clicks?.key === key ? clicks : null, copy = audio.slice();
+        worker.onmessage = ({ data }) => { if (data.found) clicks = { key, began, learned: data.learned }; resolve(data); };
+        worker.onerror = event => { event.preventDefault?.(); worker.terminate(); worker = null; resolve(same); };
+        worker.postMessage({ audio: copy, rate: ctx.sampleRate, clicks: played, quiet, known: known?.learned, since: known ? (began - known.began) / ctx.sampleRate : 0 }, [copy.buffer]);
+    }));
+    queue = run; return run;
+}
+async function cleanLayer(audio, m) {
+    const { audio: clean, found } = await withoutClick(audio, m.clicks, m.began, m.first ? Math.max(0, m.start) : 0);
+    if (!found) return;
+    const data = new Float32Array(m.length), { length, fade } = m;
+    if (m.first) for (let q = Math.max(0, -m.start); q < length && m.start + q < clean.length; q++) data[q] = clean[m.start + q] * Math.min(1, q / fade, (length - 1 - q) / fade);
+    else for (let i = 0; i < clean.length; i++) data[(((m.position + i - m.shift) % length) + length) % length] += clean[i] * Math.min(1, (i + 1) / fade);
+    const bins = []; data.forEach((v, i) => { bins[i >> 10] = Math.max(bins[i >> 10] || 0, Math.abs(v)); });
+    if (loop.length === length && loop.list.some(l => l.id === m.id)) loop.waves.set(m.id, bins);
+    nodes.studio.port.postMessage({ type: 'layer-data', id: m.id, data }, [data.buffer]); emit('layers', loop); emit('cleaned', m.id);
+}
+
+function tellMetronome() {
+    if (!nodes) return;
+    const { on: running, bpm, beats, count, volume } = metronome;
+    nodes.click.gain.setTargetAtTime(running ? volume ** 2 : 0, ctx.currentTime, 0.005);
+    // The click can only be learned well while it is heard alone, so a microphone always gets the counted bar.
+    nodes.studio.port.postMessage({ type: 'metronome', on: running, bpm, beats, count: count || hearsClick() });
+}
+/** Starts, stops or changes the metronome: {on, bpm, beats (in a bar, 1: no accent), count (one bar before recording), volume, clean}. */
+export async function setMetronome(change) { Object.assign(metronome, change); if (metronome.on) await start(); tellMetronome(); emit('metronome', metronome); }
+export const removesClick = hearsClick;
 
 function join(parts) {
     const all = new Float32Array(parts.reduce((n, p) => n + p.length, 0));
@@ -148,7 +191,7 @@ export async function startInput(id) {
         input = { id, ...opened, node: new MediaStreamAudioSourceNode(ctx, { mediaStream: opened.stream }) };
         opened.track.addEventListener('ended', () => { if (input?.track === opened.track) { stopInput(); emit('error', new Error('The audio input was disconnected.')); } });
     }
-    input.node.connect(nodes.dry); hearing(); emit('input', source());
+    input.node.connect(nodes.dry); hearing(); tellMetronome(); emit('input', source());
 }
 
 function release() {
@@ -164,7 +207,7 @@ export function stopInput() { request++; release(); emit('input', null); }
 export function setDemo(notes, a4 = 440) {
     if (String(notes) === String(options.demoNotes) && a4 === options.a4) return;
     options.demoNotes = notes; options.a4 = a4;
-    if (input?.id !== DEMO || chunks || loop.state === 'recording' || loop.state === 'overdub') return;
+    if (input?.id !== DEMO || chunks || ['counting', 'recording', 'overdub'].includes(loop.state)) return;
     input.node.disconnect(); input.node.stop(); input.node = demoNode(); input.node.connect(nodes.dry);
 }
 
@@ -185,27 +228,31 @@ export function outputSpectrum() {
     return { bins, binHz: ctx.sampleRate / nodes.after.fftSize };
 }
 
-export function startRecording() {
+/** count: with the metronome's counted bar before it. */
+export function startRecording({ count = false, extraMs = 0 } = {}) {
     if (!input) throw new Error('Start a sound source first.');
     if (chunks || recorded) throw new Error('A recording is already running.');
-    chunks = []; nodes.studio.port.postMessage({ type: 'record' });
+    if (!count && metronome.on) void setMetronome({ on: false }); // percussion learns from the guitar alone
+    chunks = []; skipped = 0; nodes.studio.port.postMessage({ type: 'record', count, delay: delay(extraMs), clean: hearsClick() });
 }
 export function stopRecording() {
     if (!chunks) return Promise.resolve(null);
-    return new Promise(resolve => { recorded = audio => resolve({ audio, rate: ctx.sampleRate }); nodes.studio.port.postMessage({ type: 'record-stop' }); });
+    return new Promise(resolve => { recorded = (audio, clean) => resolve({ audio, rate: ctx.sampleRate, clean }); nodes.studio.port.postMessage({ type: 'record-stop' }); });
 }
 export const recordedSoFar = () => ({ audio: join(chunks || []), rate: ctx.sampleRate });
 export const playing = () => take?.id ?? null;
-export const recordedSeconds = () => chunks ? chunks.reduce((n, c) => n + c.length, 0) / ctx.sampleRate : 0;
+/** Below zero while the metronome counts. */
+export const recordedSeconds = () => chunks ? (chunks.reduce((n, c) => n + c.length, 0) - skipped) / ctx.sampleRate : 0;
 
 export const roundTrip = () => ctx ? (ctx.outputLatency || ctx.baseLatency || 0) + ctx.baseLatency + (input?.delay || 0) : 0;
+const delay = extraMs => Math.round(Math.max(0, (input.id === DEMO ? 0 : roundTrip()) + extraMs / 1000) * ctx.sampleRate);
 export function loopCommand(type, extraMs = 0) {
     if (!nodes) return;
     if ((type === 'loop-record' || type === 'loop-overdub') && !input) throw new Error('Start a sound source first.');
     if (type === 'loop-overdub') {
         const buffer = new Float32Array(loop.length);
-        nodes.studio.port.postMessage({ type, buffer, shift: Math.round(Math.max(0, (input.id === DEMO ? 0 : roundTrip()) + extraMs / 1000) * ctx.sampleRate) }, [buffer.buffer]);
-    } else nodes.studio.port.postMessage({ type });
+        nodes.studio.port.postMessage({ type, buffer, shift: delay(extraMs), clean: hearsClick() }, [buffer.buffer]);
+    } else nodes.studio.port.postMessage({ type, ...(type === 'loop-record' && { delay: delay(extraMs), clean: hearsClick() }) });
 }
 /** Changes one layer: level, mute, solo, from, to and shift, the last three in samples. */
 export const setLayer = (id, change) => nodes?.studio.port.postMessage({ type: 'layer-set', id, ...change });
@@ -243,7 +290,7 @@ export async function referenceTone(hz) {
 
 /** Records one input for a fixed time without changing the main sound source. Used by Auto-EQ. */
 export async function capture(id, seconds, onProgress, signal) {
-    await start();
+    await start(); if (metronome.on) await setMetronome({ on: false });
     const { stream, processed } = await open(id);
     const node = new MediaStreamAudioSourceNode(ctx, { mediaStream: stream });
     const studio = new AudioWorkletNode(ctx, 'rimline-studio', { numberOfInputs: 1, numberOfOutputs: 1, channelCount: 1, channelCountMode: 'explicit' });

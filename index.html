@@ -198,6 +198,20 @@
 
     <div class="view" data-view="record" hidden>
       <h1>Record and loop</h1>
+      <section class="card metronome" aria-labelledby="metro-title">
+        <div class="metro-row"><h2 id="metro-title">Metronome</h2>
+          <div class="metro-dots" id="metro-dots" aria-hidden="true"></div>
+          <button id="metro-on" type="button" aria-pressed="false">Start</button></div>
+        <div class="metro-row"><button id="metro-less" type="button" aria-label="Slower">−</button><input id="metro-bpm" type="range" min="40" max="240" step="1" value="90" aria-label="Beats per minute"><button id="metro-more" type="button" aria-label="Faster">+</button><output id="metro-value" for="metro-bpm">90 bpm</output><button id="metro-tap" type="button">Tap</button></div>
+        <details id="metro-details"><summary>Beats, count-in and volume</summary>
+          <label for="metro-beats">Beats in a bar</label><select id="metro-beats"><option value="1">1, no accent</option><option>2</option><option>3</option><option selected>4</option><option>5</option><option>6</option><option>7</option></select>
+          <label class="slider" for="metro-volume"><span>Click volume</span><input id="metro-volume" type="range" min="0" max="1" step="0.05" value="0.6"><output id="metro-volume-value" for="metro-volume">60 %</output></label>
+          <label class="switch" for="metro-count"><input id="metro-count" type="checkbox" checked><span><strong>Count one bar before recording</strong><small>Always on while the click is removed from a microphone</small></span></label>
+          <label class="switch" for="metro-clean"><input id="metro-clean" type="checkbox" checked><span><strong>Remove the click from microphone recordings</strong><small>Stay silent during the counted bar, so the app can learn how the click sounds in your room. Do not change the volume while recording</small></span></label>
+          <p class="hint">Tap the beat with “Tap” to set the tempo. While the metronome runs, a loop starts on beat one and ends on a full bar. The click itself is never part of a recording, only what a microphone hears of it. Headphones with a cable avoid even that.</p>
+        </details>
+        <p class="hint" id="metro-note" role="status" hidden></p>
+      </section>
       <div class="layout even">
       <section class="card looper" aria-labelledby="loop-title">
         <h2 id="loop-title">Looper</h2>
