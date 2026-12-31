@@ -79,7 +79,13 @@
         <div id="device-copy" hidden><div class="actions"><button id="loop-g-copy" type="button">Copy settings from the app’s looper</button></div><p class="hint">Copies volume, mute, solo, start, end and timing of each layer. The recordings are not copied.</p></div>
         <div id="device-send" hidden><h3>Send the app’s loop</h3><label for="loop-g-form">Send it</label><select id="loop-g-form"><option value="layers">as layers, still changeable</option><option value="mix">as one mix, saves memory</option></select>
         <div class="actions"><button id="loop-g-send" type="button">Send loop to the guitar</button></div><progress id="loop-g-send-bar" max="1" value="0" aria-label="Loop sent" hidden></progress>
-        <p class="hint">Record and trim it on the Record screen, then send it. The guitar plays it at its jack, also without the phone.</p></div></div>
+        <p class="hint">Record and trim it on the Record screen, then send it. The guitar plays it at its jack, also without the phone.</p></div>
+        <div id="device-library" hidden><h3>Saved loops</h3><p class="hint" id="library-info"></p>
+        <div id="library-row"><label for="library-list">In the guitar</label><select id="library-list"></select>
+        <div class="actions"><button id="library-open" type="button">Open</button><button id="library-delete" type="button">Delete</button></div></div>
+        <label for="library-name">Name</label><div class="actions own"><input id="library-name" type="text" maxlength="30" placeholder="Name for the loop" autocomplete="off"><button id="library-new" type="button">Save as new</button><button id="library-replace" type="button">Replace chosen</button><button id="library-rename" type="button">Rename</button></div>
+        <p class="hint">Saves what is in the guitar’s looper, with all layers and their settings. Saved loops stay when the guitar is switched off. The names are kept in this app only.</p>
+        <p class="notice" id="library-note" role="status" hidden></p></div></div>
         <p class="notice" id="device-note" role="status" hidden></p>
       </section>
       <section class="card" id="update-card" aria-labelledby="update-title"><h2 id="update-title">Firmware update</h2>

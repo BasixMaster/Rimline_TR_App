@@ -1,5 +1,5 @@
 import { crc32 } from './loop-send.mjs';
-import { SERVICE, SETTINGS, METER, FEATURES, LOOPER, TUNER, INFO, LAYERS, MATCH, MEASURE, LOAD, LOAD_DATA, decodeMatch, encodeMatch, encodeSections, decodeMeasure, encodeMeasure, decodeLoad, encodeLoad, encodeSound, UPDATE, UPDATE_DATA, decodeUpdate, encodeUpdate, encodeFirmware, decodeFeatures, encodeFeatures, decodeLooper, encodeLooper, decodeLayers, encodeLayer, decodeTuner, decodeInfo, decodeSettings, decodeMeter, encodeSettings, fromHex, toHex, sameSettings } from './protocol.mjs';
+import { SERVICE, SETTINGS, METER, FEATURES, LOOPER, TUNER, INFO, LAYERS, MATCH, MEASURE, LOAD, LOAD_DATA, decodeMatch, encodeMatch, encodeSections, decodeMeasure, encodeMeasure, decodeLoad, encodeLoad, encodeSound, UPDATE, UPDATE_DATA, decodeUpdate, encodeUpdate, encodeFirmware, LIBRARY, decodeLibrary, encodeLibrary, decodeFeatures, encodeFeatures, decodeLooper, encodeLooper, decodeLayers, encodeLayer, decodeTuner, decodeInfo, decodeSettings, decodeMeter, encodeSettings, fromHex, toHex, sameSettings } from './protocol.mjs';
 
 const DEFAULT_TIMEOUT = 3500;
 
@@ -43,6 +43,7 @@ class Channel {
         this.counting=false;
         this.waiting=null;
         this.closed=false;
+        this.obeyed=false;    // the guitar has carried out a command, so over Bluetooth this phone is paired
         this.turn=Promise.resolve();
         this.info=null;       // null: firmware without the added messages
         this.features=null;
@@ -53,6 +54,8 @@ class Channel {
         this.measure=null;    // {state,seconds,loudest,over,levels}
         this.load=null;
         this.update=null;     // {state,error,next,total,version}
+        this.library=null;    // {busy,error,current,places,longest,free,loops}, loops with {number,length,layers,id}
+        this.places=new Map();
         this.onAdded=new Set(); // more listeners like onExtra, for the same messages
         this.onExtra=null;    // (kind, value) for features, looper, layers and tuner
     }
@@ -66,6 +69,7 @@ class Channel {
         if (!pending?.match(message,kind)) return;
         this.waiting=null;
         clearTimeout(pending.timer);
+        this.obeyed=true;
         pending.resolve(value);
     }
 
@@ -111,6 +115,15 @@ class Channel {
         this.tell('measure',this.measure);
     }
 
+    libraryMessage(message) {
+        const {part,status,loops}=message;
+        if (status) this.shelf=status;
+        else for (const {number,...known} of loops) this.places.set(number,{...this.places.get(number),...known});
+        if (this.shelf) { const {used,...rest}=this.shelf; this.library={...rest,loops:used.map(number=>({number,length:0,layers:0,id:0,...this.places.get(number)}))}; }
+        this.settle(message,'library',this.library);
+        if (part===6 || !part) this.tell('library',this.library);
+    }
+
     tell(kind,value) { this.onExtra?.(kind,value); for (const listener of this.onAdded) listener(kind,value); }
 
     /** One message of the added functions, in whatever way it came. */
@@ -118,6 +131,7 @@ class Channel {
         if (kind==='layers') this.layerMessage(decodeLayers(data));
         else if (kind==='match') this.matchMessage(decodeMatch(data));
         else if (kind==='measure') this.measureMessage(decodeMeasure(data));
+        else if (kind==='library') this.libraryMessage(decodeLibrary(data));
         else {
             this.extra(kind,{features:decodeFeatures,looper:decodeLooper,tuner:decodeTuner,load:decodeLoad,update:decodeUpdate}[kind](data));
         }
@@ -210,11 +224,11 @@ class Channel {
     async sendLoop({blocks,layers,total},{replace=false,onProgress,signal}={}) {
         const packets=layers.flatMap(l=>l.blocks).map((block,i)=>encodeSound(i,block)), crc=packets.reduce((c,p)=>crc32(p.subarray(4),c),0);
         const stopped=()=>{ if (signal?.aborted) throw new DOMException('Cancelled.','AbortError'); };
-        const why=code=>new Error(REFUSED[code]||'The guitar did not accept the loop. Try again.');
+        const why=code=>new Error(code===7?'The guitar has no room for this loop. Delete a saved loop, or send it as one mix.':REFUSED[code]||'The guitar did not accept the loop. Try again.');
         if (['record','play','overdub'].includes(this.looper?.state)) await this.setLooper('stop');
         stopped();
         let state=await this.loadStep({command:'begin',layers:layers.length,replace,blocks,total});
-        if (state.state!=='layers') throw why(); // over Bluetooth the reason stays unknown
+        if (state.state!=='layers') throw why(state.error); // over Bluetooth the reason is known since firmware 0.5
         try {
             for (const [i,layer] of layers.entries()) {
                 state=await this.loadStep({command:'layer',...layer,number:i+1});
@@ -260,6 +274,16 @@ class Channel {
             }
             return state;
         } finally { this.onAdded.delete(listener); }
+    }
+
+    /** Saves, opens or deletes a saved loop, or only asks. The guitar first says that it works, and reports again at the end. */
+    async useLibrary(command,number=0) {
+        const why=code=>new Error({2:command==='save'?'The looper in the guitar is empty.':'There is no saved loop with this number.',3:'The guitar is busy. Finish the recording and try again in a moment.',4:'The memory chip in the guitar does not answer.',
+            7:'The guitar has no memory left. Delete a saved loop first.',8:'This saved loop is damaged.'}[code]||'The guitar did not accept this. Try again.');
+        if (command==='open' && ['play','record','overdub'].includes(this.looper?.state)) await this.setLooper('stop');
+        const now=await this.exchange('library',id=>encodeLibrary({command,number},id),m=>m.part===6&&(!this.library.busy||this.library.error),20000).catch(error=>{ throw error.code?why(error.code):error; });
+        if (command!=='report' && now.error) throw why(now.error);
+        return now;
     }
 
     updateStep(step,wait) { return this.exchange('update',id=>encodeUpdate(step,id),()=>true,wait); }
@@ -341,7 +365,7 @@ class BleChannel extends Channel {
         this.device=device;
         this.extras=[];
         this.data={};
-        this.disconnectHandler=()=>this.disconnected(new Error('Bluetooth disconnected. Your draft is still here.'));
+        this.disconnectHandler=()=>this.disconnected(new Error(`Bluetooth disconnected. Your draft is still here.${this.obeyed?'':' A phone that is not paired can only look, for one minute. To pair it, hold the button on the guitar’s panel for 5 seconds, connect within one minute and change something.'}`));
         this.settingsHandler=event=>{
             try { this.state(decodeSettings(event.target.value)); }
             catch (error) { this.fail(error); }
@@ -374,7 +398,7 @@ class BleChannel extends Channel {
         try { this.info=decodeInfo(await (await service.getCharacteristic(INFO)).readValue()); }
         catch { return; } // Older firmware: settings and meter only.
         for (const [kind,id,used] of [['features',FEATURES,true],['looper',LOOPER,this.info.looper],['tuner',TUNER,this.info.tuner],['layers',LAYERS,this.info.looper&&this.info.layers],
-            ['match',MATCH,this.info.match],['measure',MEASURE,this.info.measure],['load',LOAD,this.info.loopLoad],['update',UPDATE,this.info.update]]) {
+            ['match',MATCH,this.info.match],['measure',MEASURE,this.info.measure],['load',LOAD,this.info.loopLoad],['update',UPDATE,this.info.update],['library',LIBRARY,this.info.library]]) {
             if (!used) continue;
             const characteristic=await service.getCharacteristic(id);
             const handler=event=>{ try { this.take(kind,event.target.value); } catch (error) { if (kind!=='tuner') this.fail(error); } };
@@ -388,6 +412,7 @@ class BleChannel extends Channel {
         // Asking needs a paired phone. Without layers there is nothing to ask for.
         if (this.summary?.order.length) this.reportLayers().catch(()=>{});
         if (this.match?.present) this.reportMatch().catch(()=>{});
+        if (this.library?.loops.length) this.useLibrary('report').catch(()=>{});
     }
 
     sendData(packet,kind) { return this.data[kind].writeValueWithoutResponse(packet); }
@@ -435,6 +460,7 @@ class SerialChannel extends Channel {
         if (this.info?.looper && this.info.layers) this.reportLayers().catch(()=>{});
         if (this.info?.update) await this.updateStep({command:'report'}).catch(()=>{});
         if (this.info?.match) this.reportMatch().catch(()=>{});
+        if (this.info?.library) this.useLibrary('report').catch(()=>{});
         return initial;
     }
 
@@ -461,7 +487,7 @@ class SerialChannel extends Channel {
             else if (line.startsWith('EQ1 METER ')) this.onMeter?.(decodeMeter(fromHex(line.slice(10))));
             else if (line.startsWith('EQ1 INFO ')) this.extra('info',{transaction:this.transaction,info:decodeInfo(fromHex(line.slice(9)))});
             else if (line.startsWith('EQ1 ERR ')) this.fail(Object.assign(new Error(REFUSED[Number(line.slice(8))]||'The guitar declined this command.'),{code:Number(line.slice(8))}));
-            else { const [,name,hex]=line.split(' '), kind=/^EQ1 /.test(line)&&{FEATURES:'features',LOOPER:'looper',LAYER:'layers',WAVE:'layers',TUNER:'tuner',MATCH:'match',MEASURE:'measure',LOAD:'load',UPDATE:'update'}[name]; if (kind) this.take(kind,fromHex(hex)); }
+            else { const [,name,hex]=line.split(' '), kind=/^EQ1 /.test(line)&&{FEATURES:'features',LOOPER:'looper',LAYER:'layers',WAVE:'layers',TUNER:'tuner',MATCH:'match',MEASURE:'measure',LOAD:'load',UPDATE:'update',LIBRARY:'library'}[name]; if (kind) this.take(kind,fromHex(hex)); }
         } catch (error) { this.fail(error); }
     }
 

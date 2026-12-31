@@ -15,6 +15,7 @@ export const MEASURE = '1d739660-1449-4a75-a5a4-df1716b1c11e';
 // Since firmware 0.5: new firmware from the app.
 export const UPDATE = '1d739660-1449-4a75-a5a4-df1716b1c122';
 export const UPDATE_DATA = '1d739660-1449-4a75-a5a4-df1716b1c123';
+export const LIBRARY = '1d739660-1449-4a75-a5a4-df1716b1c124';
 export const FREQUENCIES = Object.freeze([100, 250, 630, 1600, 4000]);
 export const SAMPLE_RATE = 48000;
 export const EQ_Q = 1;
@@ -303,6 +304,24 @@ export function encodeFirmware(number, file) {
     return bytes;
 }
 
+/** Loops that the guitar keeps when it is switched off: report, save, open, delete. number: 1 to 16. */
+export function encodeLibrary({ command, number = 0 }, transaction) {
+    const view = newFrame(0x24, transaction), operation = requireInteger(['report', 'save', 'open', 'delete'].indexOf(command), 0, 3);
+    view.setUint8(3, operation); view.setUint8(4, requireInteger(number, operation ? 1 : 0, operation ? 16 : 0));
+    return new Uint8Array(view.buffer);
+}
+
+/** Part 0 is the status, 1 and 2 have length and number of layers of eight loops each, 3 to 6 the ids of four loops each. */
+export function decodeLibrary(input) {
+    const view = openFrame(input, 0x25, 20), part = view.getUint8(3), transaction = view.getUint8(2);
+    if (part > 6) throw new Error('Invalid list of saved loops.');
+    if (part > 2) return { transaction, part, loops: [0, 1, 2, 3].map(i => ({ number: part * 4 - 11 + i, id: view.getUint32(4 + 4 * i, true) })) };
+    if (part) return { transaction, part, loops: Array.from({ length: 8 }, (_, i) => { const v = view.getUint16(4 + 2 * i, true); return { number: part * 8 - 7 + i, length: (v & 8191) / 100, layers: v & 8191 ? (v >> 13) + 1 : 0 }; }) };
+    const used = view.getUint16(6, true), current = view.getUint8(8);
+    if (view.getUint8(4) > 1 || current > 16) throw new Error('Invalid list of saved loops.');
+    return { transaction, part, status: { busy: view.getUint8(4) === 1, error: view.getUint8(5), used: Array.from({ length: 16 }, (_, i) => i + 1).filter(n => used >> (n - 1) & 1), current, places: view.getUint8(9), longest: view.getUint16(10, true) / 100, free: view.getUint32(12, true) / 100 } };
+}
+
 export function decodeTuner(input) {
     const view = openFrame(input, 0x21, 12);
     return view.getUint8(2) ? { midi: view.getUint8(3), cents: view.getInt16(4, true) / 10, hz: view.getUint32(6, true) / 1000, clarity: view.getUint8(10), level: view.getInt8(11) } : null;
@@ -310,7 +329,7 @@ export function decodeTuner(input) {
 
 export function decodeInfo(input) {
     const view = openFrame(input, 0x30, 10), bits = view.getUint16(6, true);
-    return { version: [2, 3, 4].map(i => view.getUint8(i)).join('.'), board: view.getUint8(5), mic: Boolean(bits & 1), tuner: Boolean(bits & 2), looper: Boolean(bits & 4), stream: Boolean(bits & 8), usbAudio: Boolean(bits & 16), airNotch: Boolean(bits & 32), layers: Boolean(bits & 64), match: Boolean(bits & 128), measure: Boolean(bits & 256), loopLoad: Boolean(bits & 512), update: Boolean(bits & 1024), loopSeconds: view.getUint16(8, true) / 100 };
+    return { version: [2, 3, 4].map(i => view.getUint8(i)).join('.'), board: view.getUint8(5), mic: Boolean(bits & 1), tuner: Boolean(bits & 2), looper: Boolean(bits & 4), stream: Boolean(bits & 8), usbAudio: Boolean(bits & 16), airNotch: Boolean(bits & 32), layers: Boolean(bits & 64), match: Boolean(bits & 128), measure: Boolean(bits & 256), loopLoad: Boolean(bits & 512), update: Boolean(bits & 1024), library: Boolean(bits & 2048), loopSeconds: view.getUint16(8, true) / 100 };
 }
 
 export function toHex(bytes) {
